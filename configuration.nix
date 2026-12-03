@@ -59,23 +59,32 @@
   services.gvfs.enable = true;
 
   environment.systemPackages = with pkgs; [
-    pkgs.greetd
-	inputs.luciole.packages.${pkgs.stdenv.hostPlatform.system}.default
+    # System utils
     ghostty
-    discord
     waybar
     rofi
-	localsend
-    neovim
 	awww
     git
     tree-sitter
     mesa-demos
     gcc
-    clang-tools
-    bluetui
     unzip
+
+	# Apps
+	inputs.luciole.packages.${pkgs.stdenv.hostPlatform.system}.default
+    discord
+	localsend
+    neovim
+
+	# Language Servers
 	rustup
+	lua-language-server
+    clang-tools
+	tinymist
+
+    # System Controls
+    pkgs.greetd
+    bluetui
 	pavucontrol
 	playerctl
 	hyprshot
