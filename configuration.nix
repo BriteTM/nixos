@@ -67,6 +67,7 @@
     rofi
 	localsend
     neovim
+	awww
     git
     tree-sitter
     mesa-demos
@@ -75,6 +76,10 @@
     bluetui
     unzip
 	rustup
+	pavucontrol
+	playerctl
+	hyprshot
+	brightnessctl
   ];
 
 
@@ -86,6 +91,13 @@
     dataDir = "/home/brite";
     configDir = "/home/brite/.local/state/syncthing";
     };
+
+
+  fonts.packages = with pkgs; [
+    nerd-fonts.jetbrains-mono
+	nerd-fonts.symbols-only
+  ];
+
 
   networking.hostName = "nixos"; # Define your hostname.
   # networking.wireless.enable = true;  # Enables wireless support via wpa_supplicant.
