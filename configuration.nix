@@ -2,7 +2,7 @@
 # your system. Help is available in the configuration.nix(5) man page, on
 # https://search.nixos.org/options and in the NixOS manual (`nixos-help`).
 
-{ config, pkgs, ... }:
+{ config, pkgs, inputs, ... }:
 
 {
   imports =
@@ -56,9 +56,11 @@
   programs.hyprland.enable = true;
   programs.gamemode.enable = true;
   programs.firefox.enable = true;
+  services.gvfs.enable = true;
 
   environment.systemPackages = with pkgs; [
     pkgs.greetd
+	inputs.luciole.packages.${pkgs.stdenv.hostPlatform.system}.default
     ghostty
     discord
     waybar
@@ -70,11 +72,11 @@
     mesa-demos
     gcc
     clang-tools
-	dolphin
     bluetui
     unzip
 	rustup
   ];
+
 
   services.syncthing = {
     enable = true;
