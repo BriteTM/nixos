@@ -28,24 +28,21 @@
         };
       };
     };
-  
   services.blueman.enable = true;
 
   # Login manager
-  services.greetd = {
-    enable = true;
-	settings = {
-	  default_session = {
-	    command = "${pkgs.tuigreet}/bin/tuigreet --time --cmd start-hyprland";
-		user = "greeter";
-	  };
-	};
-  };
+  programs.regreet.enable = true;
 
   # Mesa RADV / radeonsi hardware acceleration
   hardware.graphics = {
     enable = true;
     enable32Bit = true;
+  };
+
+  # steam
+  programs.steam = {
+    enable = true;
+	extraCompatPackages = [ pkgs.proton-ge-bin ];
   };
 
   services.udev.extraRules = ''
@@ -57,24 +54,54 @@
   programs.gamemode.enable = true;
   programs.firefox.enable = true;
   services.gvfs.enable = true;
+  services.tailscale.enable = true;
+  networking.firewall.trustedInterfaces = [ "tailscale0" ];
+  programs.hyprlock.enable = true;
+  services.hypridle.enable = true;
+  security.pam.services.hyprlock = {};
 
   environment.systemPackages = with pkgs; [
     # System utils
     ghostty
     waybar
     rofi
+	libqalculate
 	awww
+	swaynotificationcenter
+	libnotify
     git
     tree-sitter
     mesa-demos
     gcc
     unzip
+	iwgtk
+	kooha
+	v4l-utils
+	usbutils
+	hyprcursor
+    (stdenvNoCC.mkDerivation {
+	  pname = "material-bibata-cursor";
+	  version = "1.5.0";
+	  src = fetchurl {
+		  url = "https://github.com/SakibShahariar/material-bibata-cursor/releases/download/v1.5.0/bibata-material-dark-v1.5.0.tar.gz";
+	  hash = "sha256-igz93WB4fGWgeM5JS1cIwdaPPldhGP3gcBlJ7bQMugQ=";
+	  };
+	  sourceRoot = ".";
+	  installPhase = ''
+		  mkdir -p $out/share/icons
+		  find . -name "index.theme" -exec dirname {} \; | xargs -I {} cp -r {} $out/share/icons/
+	  '';
+	})
 
 	# Apps
 	inputs.luciole.packages.${pkgs.stdenv.hostPlatform.system}.default
     discord
 	localsend
     neovim
+	ffmpeg
+	beeper
+	spotify
+	
 
 	# Language Servers
 	rustup
@@ -84,7 +111,6 @@
 
     # System Controls
     pkgs.greetd
-    bluetui
 	pavucontrol
 	playerctl
 	hyprshot
@@ -106,6 +132,16 @@
     nerd-fonts.jetbrains-mono
 	nerd-fonts.symbols-only
   ];
+
+  zramSwap = {
+    enable = true;
+	algorithm = "zstd";
+	memoryPercent = 50;
+  };
+
+  systemd.oomd.enable = true;
+
+  services.gnome.gnome-keyring.enable = true;
 
 
   networking.hostName = "nixos"; # Define your hostname.
@@ -146,7 +182,7 @@
   users.users."brite" = {
     isNormalUser = true;
     description = "Trevor Andal";
-    extraGroups = [ "networkmanager" "wheel" "gamemode" ];
+    extraGroups = [ "networkmanager" "wheel" "gamemode" "dialout"];
     packages = with pkgs; [];
   };
 
