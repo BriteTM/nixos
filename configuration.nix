@@ -1,14 +1,7 @@
-# Edit this configuration file to define what should be installed on
-# your system. Help is available in the configuration.nix(5) man page, on
-# https://search.nixos.org/options and in the NixOS manual (`nixos-help`).
-
 { config, pkgs, inputs, ... }:
 
 {
-  imports =
-    [ # Include the results of the hardware scan.
-      ./hardware-configuration.nix
-    ];
+  imports = [./hardware-configuration.nix];
 
   # Use the systemd-boot EFI boot loader.
   boot.loader.systemd-boot.enable = true;
@@ -17,6 +10,16 @@
   # Use latest kernel.
   boot.kernelPackages = pkgs.linuxPackages_latest;
   powerManagement.cpuFreqGovernor = "performance";
+
+  # Audio Settings
+  services.pulseaudio.enable = false;
+  security.rtkit.enable = true;
+  services.pipewire = {
+	enable = true;
+	alsa.enable = true;
+	alsa.support32Bit = true;
+	pulse.enable = true;
+  };
 
   # Bluetooth Enable
   hardware.bluetooth = {
@@ -47,7 +50,11 @@
 
   services.udev.extraRules = ''
     SUBSYSTEM=="drm", KERNEL=="card*", ATTR{device/power_dpm_force_performance_level}="high"
+    SUBSYSTEM=="usb", ATTR{idVendor}=="303a", ATTR{idProduct}=="1001", MODE="0660", TAG+="uaccess"
   '';
+
+
+  services.udev.packages = [ pkgs.probe-rs-tools ];
 
   # Hyprland & tools
   programs.hyprland.enable = true;
@@ -59,10 +66,13 @@
   programs.hyprlock.enable = true;
   services.hypridle.enable = true;
   security.pam.services.hyprlock = {};
+  programs.direnv.enable = true;
+  programs.direnv.nix-direnv.enable = true;
 
   environment.systemPackages = with pkgs; [
     # System utils
     ghostty
+	btop
     waybar
     rofi
 	libqalculate
@@ -70,12 +80,14 @@
 	swaynotificationcenter
 	libnotify
     git
+	mpv
     tree-sitter
     mesa-demos
     gcc
     unzip
 	iwgtk
 	kooha
+	psmisc
 	v4l-utils
 	usbutils
 	hyprcursor
@@ -101,13 +113,15 @@
 	ffmpeg
 	beeper
 	spotify
+	zathura
 	
 
-	# Language Servers
+	# Languages
 	rustup
 	lua-language-server
-    clang-tools
+  clang-tools
 	tinymist
+	typst
 
     # System Controls
     pkgs.greetd
@@ -115,8 +129,16 @@
 	playerctl
 	hyprshot
 	brightnessctl
-  ];
 
+	# emacs
+	emacs-pgtk
+	ripgrep
+	fd
+	cmake
+	gnumake
+	libtool
+	gcc
+  ];
 
   services.syncthing = {
     enable = true;
