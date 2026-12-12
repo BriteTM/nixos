@@ -1,0 +1,83 @@
+;;; $DOOMDIR/config.el -*- lexical-binding: t; -*-
+
+;; Theme & Font
+(setq doom-font (font-spec :family "JetBrainsMono Nerd Font" :size 42 :weight 'semi-light)
+      doom-theme 'gruber-darker)
+
+(custom-set-faces!
+  '(flymake-error   :underline (:style line :color "#f43841"))
+  '(flymake-warning :underline (:style line :color "#ffdd33"))
+  '(flymake-note    :underline (:style line :color "#95a99f")))
+
+;; Core Editing
+(setq display-line-numbers-type 'relative
+      scroll-margin 10
+      scroll-conservatively 101
+      evil-escape-key-sequence "jk"
+      evil-escape-delay 0.25
+      compilation-scroll-output 'first-error)
+
+(add-to-list 'trusted-content "~/chasm/")
+
+;; Keybinds
+(map! [remap +vc-gutter/previous-hunk] #'previous-error
+      [remap +vc-gutter/next-hunk]     #'next-error
+      :leader
+      :desc "Save File"            "w"   (cmd! (save-buffer) (message "File Saved"))
+      :desc "<leader>e from oil"   "e"   #'dired-jump
+      :desc "Cycle theme"          "t t" #'my/cycle-theme
+      :desc "Toggle Pinout"        "t p" #'my/toggle-image-popup
+      :desc "Show line diagnostic" "c d" #'my/show-flymake-error)
+
+;; Completion & Diagnostics
+(after! corfu
+  (setq corfu-preselect 'first
+        corfu-count 8
+        corfu-max-width 60
+        corfu-popupinfo-delay nil)
+  (map! :map corfu-map
+        :i "TAB" #'corfu-insert
+        :i [tab] #'corfu-insert
+        :i "C-n" #'corfu-next
+        :i "C-p" #'corfu-previous))
+
+(after! rainbow-mode
+  (setq rainbow-html-colors t))
+
+(add-hook 'rustic-mode-hook
+          (lambda ()
+            (require 'flymake-clippy)
+            (flymake-clippy-setup)
+            (flymake-mode 1)))
+
+;; On-demand Eglot & Docs
+(after! eglot
+  (setq eglot-extend-to-xref t
+        eglot-code-action-indications nil)
+  (add-to-list 'eglot-ignored-server-capabilities :inlayHintProvider)
+  (add-to-list 'eglot-server-programs
+               '((c-mode c++-mode c-ts-mode c++-ts-mode)
+                 . ("clangd"
+                    "--background-index"
+                    "--clang-tidy"
+                    "--header-insertion=never"
+                    "--query-driver=**")))
+  (setq-default eglot-workspace-configuration
+                '(:rust-analyzer (:check (:allTargets :json-false)))))
+
+(after! eldoc-box
+  (set-face-attribute 'eldoc-box-body nil :background "#112e20" :foreground "#baebd2")
+  (set-face-attribute 'eldoc-box-border nil :background "#45ae79"))
+
+(map! :after cc-mode
+      :map (c-mode-map c++-mode-map)
+      :n "K" #'eldoc-box-help-at-point)
+
+(map! :after rustic
+      :map rustic-mode-map
+      :n "K" #'my/rust-local-doc-at-point)
+
+;; Local Modules
+(load! "lisp/themes")
+(load! "lisp/popups")
+(load! "lisp/dape-probe-rs")

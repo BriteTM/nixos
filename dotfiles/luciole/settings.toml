@@ -1,0 +1,16 @@
+schema_version = 1
+
+[browser]
+color_scheme = "dark"
+column_order = [ "type", "size", "accessed", "created", "owner", "group", "permissions", "location", "items", "modified" ]
+directories_first = true
+group_by = "none"
+hidden_last = false
+list_icon_size = 64
+preview_width = 263
+show_hidden = true
+sort_by = "name"
+sort_descending = false
+
+    [browser.keybinds]
+    rename = [ "Ctrl+r" ]

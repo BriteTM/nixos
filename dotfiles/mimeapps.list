@@ -1,0 +1,4 @@
+[Default Applications]
+x-scheme-handler/beeper=beepertexts.desktop
+
+[Added Associations]

@@ -1,0 +1,73 @@
+configuration {
+    modi: "drun,calc:~/.config/rofi/calc-or-run.sh,window";
+    show-icons: true;
+    display-drun: " ";
+    display-calc: "> ";
+    display-window: " ";
+    drun-display-format: "{name}";
+}
+
+@theme "/dev/null"
+
+* {
+    bg:         #19201df2;
+    bg-alt:     #232b27;
+    fg:         #dee6e2;
+    accent:     #66e3b9;
+    accent-fg:  #003827;
+    border-col: #3c4a44;
+
+    background-color: transparent;
+    text-color: @fg;
+}
+
+window {
+    location: south;
+    anchor: south;
+    width: 680px;
+    margin: 0px 0px 12px 0px;
+    padding: 14px;
+    border: 2px solid;
+    border-color: @border-col;
+    border-radius: 18px;
+    background-color: @bg;
+}
+
+mainbox {
+    children: [ listview, inputbar ];
+    spacing: 10px;
+}
+
+inputbar {
+    background-color: @bg-alt;
+    border-radius: 12px;
+    padding: 10px 14px;
+    children: [ prompt, entry ];
+}
+
+prompt {
+    text-color: @accent;
+    padding: 0px 8px 0px 0px;
+}
+
+listview {
+    lines: 6;
+    columns: 1;
+    fixed-height: false;
+    spacing: 4px;
+}
+
+element {
+    padding: 8px 12px;
+    border-radius: 10px;
+    spacing: 10px;
+}
+
+element selected {
+    background-color: @accent;
+    text-color: @accent-fg;
+}
+
+element-icon {
+    size: 24px;
+}

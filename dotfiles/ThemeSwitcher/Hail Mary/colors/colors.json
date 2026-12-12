@@ -1,0 +1,28 @@
+{
+    "wallpaper": "/home/brite/.config/ThemeSwitcher/Hail Mary/Wallpaper/Wallpaper.jpg",
+    "alpha": "100",
+
+    "special": {
+        "background": "#0a0c0f",
+        "foreground": "#cfdd7d",
+        "cursor": "#cfdd7d"
+    },
+    "colors": {
+        "color0": "#0a0c0f",
+        "color1": "#9B5F05",
+        "color2": "#CD6C04",
+        "color3": "#349209",
+        "color4": "#54A00A",
+        "color5": "#69CD10",
+        "color6": "#5D9E50",
+        "color7": "#cfdd7d",
+        "color8": "#909a57",
+        "color9": "#9B5F05",
+        "color10": "#CD6C04",
+        "color11": "#349209",
+        "color12": "#54A00A",
+        "color13": "#69CD10",
+        "color14": "#5D9E50",
+        "color15": "#cfdd7d"
+    }
+}

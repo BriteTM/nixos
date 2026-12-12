@@ -1,0 +1,8 @@
+font-size = 26
+adjust-cell-height = -1
+adjust-cell-width = -1
+scrollbar = never
+window-padding-x = 0
+window-padding-y = 0
+window-padding-balance = false
+background = 1e1e2e
