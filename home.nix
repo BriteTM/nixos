@@ -14,7 +14,6 @@
     "rofi".source = ./dotfiles/rofi;
     "ghostty".source = ./dotfiles/ghostty;
     "gtk-3.0".source = ./dotfiles/gtk-3.0;
-    "fontconfig".source = ./dotfiles/fontconfig;
     "nvim".source = ./dotfiles/nvim;
     "doom".source = ./dotfiles/doom;
     "mimeapps.list".source = ./dotfiles/mimeapps.list;
