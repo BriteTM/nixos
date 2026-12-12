@@ -7,4 +7,4 @@
 
   networking.hostName = "nixos-laptop";
   services.power-profiles-daemon.enable = true;
-}}
+}
