@@ -3,7 +3,7 @@
 {
   home.username = "brite";
   home.homeDirectory = "/home/brite";
-  home.stateVersion = "26.11";
+  home.stateVersion = "26.05";
 
   programs.home-manager.enable = true;
 
@@ -15,9 +15,6 @@
     "ghostty".source = ./dotfiles/ghostty;
     "gtk-3.0".source = ./dotfiles/gtk-3.0;
     "fontconfig".source = ./dotfiles/fontconfig;
-    "btop".source = ./dotfiles/btop;
-    "mpv".source = ./dotfiles/mpv;
-    "ncspot".source = ./dotfiles/ncspot;
     "nvim".source = ./dotfiles/nvim;
     "doom".source = ./dotfiles/doom;
     "mimeapps.list".source = ./dotfiles/mimeapps.list;
