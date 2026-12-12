@@ -8,7 +8,7 @@
   # Let Home Manager manage itself
   programs.home-manager.enable = true;
 
-  xdg.configFile."hypr".source = ./dotfiles/hypr/;
+  xdg.configFile."hypr".source = ./dotfiles/hypr;
 
   # User-level packages (optional; or keep packages in configuration.nix)
   home.packages = with pkgs; [
