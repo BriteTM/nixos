@@ -5,16 +5,21 @@
   home.homeDirectory = "/home/brite";
   home.stateVersion = "26.11";
 
-  # Let Home Manager manage itself
   programs.home-manager.enable = true;
 
-  xdg.configFile."hypr".source = ./dotfiles/hypr;
-
-  # User-level packages (optional; or keep packages in configuration.nix)
-  home.packages = with pkgs; [
-  ];
-
-  # Example: declaratively manage dotfiles or configs
-  # xdg.configFile."ghostty/config".source = ./dotfiles/ghostty/config;
-  # wayland.windowManager.hyprland.enable = true;
+  xdg.configFile = {
+    "hypr".source = ./dotfiles/hypr;
+    "waybar".source = ./dotfiles/waybar;
+    "swaync".source = ./dotfiles/swaync;
+    "rofi".source = ./dotfiles/rofi;
+    "ghostty".source = ./dotfiles/ghostty;
+    "gtk-3.0".source = ./dotfiles/gtk-3.0;
+    "fontconfig".source = ./dotfiles/fontconfig;
+    "btop".source = ./dotfiles/btop;
+    "mpv".source = ./dotfiles/mpv;
+    "ncspot".source = ./dotfiles/ncspot;
+    "nvim".source = ./dotfiles/nvim;
+    "doom".source = ./dotfiles/doom;
+    "mimeapps.list".source = ./dotfiles/mimeapps.list;
+  };
 }
