@@ -1,0 +1,12 @@
+.directory
+hyprland.conf
+hyprland.lua.bak.*
+hyprlock.conf
+hyprpaper.conf
+monitors.conf
+monitors.conf.*
+reload-hyprpaper.sh
+sleep_overlay.conf
+workspaces.conf
+Themes/
+scripts/

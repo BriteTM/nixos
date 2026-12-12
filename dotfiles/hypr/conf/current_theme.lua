@@ -1,0 +1,1 @@
+/home/brite/.config/ThemeSwitcher/Snow/hypr/Snow.lua
