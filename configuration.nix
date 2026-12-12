@@ -34,7 +34,7 @@
   services.blueman.enable = true;
 
   # Login manager
-  programs.regreet.enable = true;
+  services.displayManager.regreet.enable = true;
 
   # Mesa RADV / radeonsi hardware acceleration
   hardware.graphics = {
@@ -48,10 +48,10 @@
 	extraCompatPackages = [ pkgs.proton-ge-bin ];
   };
 
-  services.udev.extraRules = ''
-    SUBSYSTEM=="drm", KERNEL=="card*", ATTR{device/power_dpm_force_performance_level}="high"
-    SUBSYSTEM=="usb", ATTR{idVendor}=="303a", ATTR{idProduct}=="1001", MODE="0660", TAG+="uaccess"
-  '';
+services.udev.extraRules = ''
+  SUBSYSTEM=="drm", KERNEL=="card*", ATTR{device/power_dpm_force_performance_level}="high"
+  SUBSYSTEM=="usb", ATTR{idVendor}=="303a", ATTR{idProduct}=="1001", MODE="0660", GROUP="dialout"
+'';
 
 
   services.udev.packages = [ pkgs.probe-rs-tools ];
@@ -90,7 +90,9 @@
 	psmisc
 	v4l-utils
 	usbutils
+  brotli
 	hyprcursor
+	hyprshutdown
     (stdenvNoCC.mkDerivation {
 	  pname = "material-bibata-cursor";
 	  version = "1.5.0";
@@ -109,6 +111,7 @@
 	inputs.luciole.packages.${pkgs.stdenv.hostPlatform.system}.default
     discord
 	localsend
+	prismlauncher
     neovim
 	ffmpeg
 	beeper
@@ -117,9 +120,9 @@
 	
 
 	# Languages
-	rustup
 	lua-language-server
-  clang-tools
+    clang-tools
+	python3
 	tinymist
 	typst
 
@@ -138,6 +141,7 @@
 	gnumake
 	libtool
 	gcc
+    gdb
   ];
 
   services.syncthing = {
@@ -199,6 +203,36 @@
     layout = "us";
     variant = "";
   };
+
+programs.nix-ld = {
+  enable = true;
+  libraries = with pkgs; [
+    stdenv.cc.cc.lib
+    zlib
+    openssl
+    curl
+    fontconfig
+    freetype
+    glib
+    gtk3
+    libGL
+    libxkbcommon
+    vulkan-loader
+    wayland
+    alsa-lib
+    libpulseaudio
+    pipewire
+    nss
+    nspr
+    dbus
+    expat
+    libX11
+    libXcursor
+    libXi
+    libXrandr
+    libxcb
+  ];
+};
 
   # Define a user account. Don't forget to set a password with ‘passwd’.
   users.users."brite" = {
