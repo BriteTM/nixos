@@ -18,4 +18,8 @@
     "doom".source = ./dotfiles/doom;
     "mimeapps.list".source = ./dotfiles/mimeapps.list;
   };
+
+  home.sessionPath = [
+    "$HOME/.config/emacs/bin/"
+  ]
 }
