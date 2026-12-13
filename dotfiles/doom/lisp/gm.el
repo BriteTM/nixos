@@ -97,9 +97,9 @@
 
 (define-derived-mode gm-chats-mode tabulated-list-mode "GM-Chats"
   "Major mode for listing Google Messages conversations."
-  (setq tabulated-list-format [("Name" 28 t)
-                               ("Unread" 8 t)
-                               ("Last Activity" 18 t)]
+  (setq tabulated-list-format [("Name" 22 t)
+                               ("Unread" 2 t)
+                               ("Last Activity" 16 t)]
         tabulated-list-padding 2)
   (tabulated-list-init-header))
 
@@ -118,13 +118,42 @@
     (tabulated-list-print t)))
 
 ;;;###autoload
-(defun gm-chats ()
-  "Open the Google Messages conversation list."
-  (interactive)
-  (let ((buf (get-buffer-create "*gm-chats*")))
-    (switch-to-buffer buf)
-    (gm-chats-mode)
+(defun gm--open-sidebar ()
+  "Open or focus the `*gm-chats*' left sidebar."
+  (let* ((buf (get-buffer-create "*gm-chats*"))
+         (win (display-buffer-in-side-window
+               buf
+               '((side . left)
+                 (slot . 0)
+                 (window-width . 32)
+                 (window-parameters . ((no-delete-other-windows . t)))))))
+    (select-window win)
+    (unless (derived-mode-p 'gm-chats-mode)
+      (gm-chats-mode))
+    (set-window-dedicated-p win t)
     (gm-chats-refresh)))
+
+;;;###autoload
+(defun gm-chats ()
+  "Toggle a dedicated Google Messages workspace with the chat sidebar."
+  (interactive)
+  (if (fboundp '+workspace-switch)
+      (if (string= (+workspace-current-name) "messages")
+          (+workspace/other)
+        (+workspace-switch "messages" t)
+        (gm--open-sidebar))
+    (gm--open-sidebar)))
+
+(defun gm-open-chat (conv-id conv-name)
+  "Open a chat buffer for CONV-ID named CONV-NAME in the main window."
+  (let ((buf (get-buffer-create (format "*gm-chat: %s*" conv-name))))
+    (pop-to-buffer buf '((display-buffer-reuse-window
+                          display-buffer-use-some-window)))
+    (unless (derived-mode-p 'gm-chat-mode)
+      (gm-chat-mode))
+    (setq gm--conv-id conv-id
+          gm--conv-name conv-name)
+    (gm-chat-refresh)))
 
 (defun gm-open-chat-at-point ()
   "Open the conversation on the current line."
@@ -192,15 +221,6 @@
         (insert "\n")
         (put-text-property start (point) 'gm-message-id msg-id)))
     (goto-char (point-max))))
-
-(defun gm-open-chat (conv-id conv-name)
-  "Open a chat buffer for CONV-ID named CONV-NAME."
-  (let ((buf (get-buffer-create (format "*gm-chat: %s*" conv-name))))
-    (switch-to-buffer buf)
-    (gm-chat-mode)
-    (setq gm--conv-id conv-id
-          gm--conv-name conv-name)
-    (gm-chat-refresh)))
 
 (defun gm-chat-send (text)
   "Send TEXT to the current conversation."
