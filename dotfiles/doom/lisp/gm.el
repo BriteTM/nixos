@@ -249,6 +249,63 @@
            (if (zerop exit-code)
                (when callback (funcall callback output))
              (message "gmcli failed (%d): %s" exit-code (string-trim output)))))))))
+;;; --- Background polling & desktop notifications ---
+
+(require 'notifications)
+
+(defcustom gm-poll-interval 15
+  "Seconds between background checks for new messages."
+  :type 'integer)
+
+(defvar gm--poll-timer nil)
+(defvar gm--last-seen (make-hash-table :test 'equal))
+(defvar gm--poll-initialized nil)
+
+(defun gm--poll-once ()
+  "Check for new unread messages asynchronously and send notifications."
+  (gm--ssh-cmd-async
+   (format "%s --json chats list --limit 15" gm-remote-bin)
+   (lambda (out)
+     (condition-case nil
+         (let ((chats (json-parse-string out
+                                         :object-type 'hash-table
+                                         :array-type 'list
+                                         :null-object nil
+                                         :false-object nil)))
+           (dolist (c chats)
+             (let* ((id (gethash "conversation_id" c))
+                    (name (or (gethash "name" c) "Unknown"))
+                    (ts (or (gethash "last_message_time_ms" c) 0))
+                    (unread (gethash "unread" c))
+                    (prev (gethash id gm--last-seen)))
+               (when (and gm--poll-initialized unread (or (null prev) (> ts prev)))
+                 (notifications-notify
+                  :title (format "Messages: %s" name)
+                  :body "New message"
+                  :app-name "gmcli"
+                  :urgency 'normal)
+                 (let ((chat-buf (get-buffer (format "*gm-chat: %s*" name))))
+                   (when (buffer-live-p chat-buf)
+                     (with-current-buffer chat-buf
+                       (gm-chat-refresh)))))
+               (puthash id ts gm--last-seen)))
+           (setq gm--poll-initialized t))
+       (error nil)))))
+
+;;;###autoload
+(define-minor-mode gm-notify-mode
+  "Poll `gmcli' in the background and send desktop notifications for new messages."
+  :global t
+  :lighter " GM"
+  (if gm-notify-mode
+      (progn
+        (setq gm--poll-initialized nil)
+        (clrhash gm--last-seen)
+        (when gm--poll-timer (cancel-timer gm--poll-timer))
+        (setq gm--poll-timer (run-with-timer 1 gm-poll-interval #'gm--poll-once)))
+    (when gm--poll-timer
+      (cancel-timer gm--poll-timer)
+      (setq gm--poll-timer nil))))
 
 (provide 'gm)
 ;;; gm.el ends here
