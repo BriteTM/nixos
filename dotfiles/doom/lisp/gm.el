@@ -233,5 +233,22 @@
                        (shell-quote-argument text)))
   (gm-chat-refresh))
 
+(defun gm--ssh-cmd-async (remote-cmd callback)
+  "Run REMOTE-CMD asynchronously on `gm-ssh-host', calling CALLBACK with stdout."
+  (let ((out-buf (generate-new-buffer " *gm-ssh-out*")))
+    (make-process
+     :name "gm-ssh"
+     :buffer out-buf
+     :command (list "ssh" gm-ssh-host remote-cmd)
+     :sentinel
+     (lambda (proc _event)
+       (when (memq (process-status proc) '(exit signal))
+         (let ((exit-code (process-exit-status proc))
+               (output (with-current-buffer out-buf (buffer-string))))
+           (kill-buffer out-buf)
+           (if (zerop exit-code)
+               (when callback (funcall callback output))
+             (message "gmcli failed (%d): %s" exit-code (string-trim output)))))))))
+
 (provide 'gm)
 ;;; gm.el ends here
