@@ -23,4 +23,8 @@
   home.sessionPath = [
     "$HOME/.config/emacs/bin/"
   ];
+  home.shellAliases = [
+    vim = "nvim";
+    nrs = "sudo nixos-rebuild switch";
+  ]
 }
