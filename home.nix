@@ -19,6 +19,7 @@
     "mimeapps.list".source = ./dotfiles/mimeapps.list;
   };
 
+  programs.bash.enable = true;
   home.sessionPath = [
     "$HOME/.config/emacs/bin/"
   ];
