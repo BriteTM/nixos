@@ -28,6 +28,35 @@
 
 ;;; --- Remote execution helpers ---
 
+(defun gm--ssh-cmd-async (remote-cmd callback)
+  "Run REMOTE-CMD asynchronously on `gm-ssh-host', calling CALLBACK with stdout."
+  (let ((out-buf (generate-new-buffer " *gm-ssh-out*")))
+    (make-process
+     :name "gm-ssh"
+     :buffer out-buf
+     :command (list "ssh" gm-ssh-host remote-cmd)
+     :sentinel
+     (lambda (proc _event)
+       (when (memq (process-status proc) '(exit signal))
+         (let ((exit-code (process-exit-status proc))
+               (output (with-current-buffer out-buf (buffer-string))))
+           (kill-buffer out-buf)
+           (if (zerop exit-code)
+               (when callback (funcall callback output))
+             (message "gmcli failed (%d): %s" exit-code (string-trim output)))))))))
+
+(defun gm--json-cmd-async (args callback)
+  "Run gmcli with --json and ARGS asynchronously, passing parsed JSON to CALLBACK."
+  (gm--ssh-cmd-async
+   (format "%s --json %s" gm-remote-bin args)
+   (lambda (out)
+     (let ((data (json-parse-string out
+                                    :object-type 'hash-table
+                                    :array-type 'list
+                                    :null-object nil
+                                    :false-object nil)))
+       (when callback (funcall callback data))))))
+
 (defun gm--ssh-cmd (remote-cmd)
   "Run REMOTE-CMD on `gm-ssh-host' and return stdout as a string."
   (with-temp-buffer
@@ -89,80 +118,6 @@
 
 ;;; --- Chat list mode (*gm-chats*) ---
 
-(defvar gm-chats-mode-map
-  (let ((map (make-sparse-keymap)))
-    (define-key map (kbd "RET") #'gm-open-chat-at-point)
-    (define-key map (kbd "g") #'gm-chats-refresh)
-    map))
-
-(define-derived-mode gm-chats-mode tabulated-list-mode "GM-Chats"
-  "Major mode for listing Google Messages conversations."
-  (setq tabulated-list-format [("Name" 22 t)
-                               ("Unread" 2 t)
-                               ("Last Activity" 16 t)]
-        tabulated-list-padding 2)
-  (tabulated-list-init-header))
-
-(defun gm-chats-refresh ()
-  "Fetch and display the conversation list asynchronously."
-  (interactive)
-  (let ((buf (get-buffer "*gm-chats*")))
-    (gm--json-cmd-async
-     "chats list --limit 50"
-     (lambda (chats)
-       (when (buffer-live-p buf)
-         (with-current-buffer buf
-           (setq tabulated-list-entries
-                 (mapcar (lambda (c)
-                           (let ((id (gethash "conversation_id" c))
-                                 (name (or (gethash "name" c) "(No Name)"))
-                                 (unread (if (gethash "unread" c) "*" ""))
-                                 (ts (gm--format-time (gethash "last_message_time_ms" c))))
-                             (list id (vector name unread ts))))
-                         chats))
-           (tabulated-list-print t)))))))
-
-(defun gm-chat-refresh ()
-  "Reload messages for the current conversation buffer asynchronously."
-  (interactive)
-  (unless gm--conv-id (user-error "Not in a GM chat buffer"))
-  (let ((buf (current-buffer))
-        (conv-id gm--conv-id)
-        (conv-name gm--conv-name))
-    (gm--json-cmd-async
-     (format "chats show %s --limit 40" (shell-quote-argument conv-id))
-     (lambda (data)
-       (when (buffer-live-p buf)
-         (with-current-buffer buf
-           (let* ((conv (gethash "conversation" data))
-                  (msgs (gethash "messages" data))
-                  (pmap (gm--participant-map conv))
-                  (inhibit-read-only t))
-             (erase-buffer)
-             (insert (propertize (format "=== %s (ID: %s) ===  [r/i: reply | g: refresh | d: load image]\n\n"
-                                         conv-name conv-id)
-                                 'face 'bold))
-             (dolist (m msgs)
-               (let* ((msg-id (gethash "message_id" m))
-                      (from-me (gethash "is_from_me" m))
-                      (sender-id (gethash "sender_id" m))
-                      (sender (if from-me "Me" (or (cdr (assoc sender-id pmap)) sender-id)))
-                      (ts (gm--format-time (gethash "timestamp_ms" m)))
-                      (body (or (gethash "body" m) ""))
-                      (has-media (or (gethash "media_id" m)
-                                     (gethash "mime_type" m)
-                                     (string-empty-p (string-trim body))))
-                      (start (point)))
-                 (insert (propertize (format "[%s] " ts) 'face 'shadow))
-                 (insert (propertize (format "%s: " sender)
-                                     'face (if from-me 'font-lock-keyword-face 'font-lock-function-name-face)))
-                 (insert body)
-                 (when has-media
-                   (insert (propertize " [media: press 'd' to load]" 'face 'link)))
-                 (insert "\n")
-                 (put-text-property start (point) 'gm-message-id msg-id)))
-             (goto-char (point-max)))))))))
-
 ;;;###autoload
 (defun gm--open-sidebar ()
   "Open or focus the `*gm-chats*' left sidebar."
@@ -189,6 +144,67 @@
         (+workspace-switch "messages" t)
         (gm--open-sidebar))
     (gm--open-sidebar)))
+(defun gm--system-noise-p (body)
+  "Return non-nil if BODY is a synthetic Google Messages status line."
+  (or (string-prefix-p "RCS chat with " body)
+      (string-prefix-p "Texting with " body)))
+
+(defun gm--sender-label (msg pmap)
+  "Resolve a readable sender label for MSG using PMAP."
+  (if (gethash "is_from_me" msg)
+      "You"
+    (let* ((sender-id (gethash "sender_id" msg))
+           (mapped (and sender-id (cdr (assoc sender-id pmap))))
+           (clean (and mapped (string-trim mapped))))
+      (cond
+       ((and clean (not (string-empty-p clean))) clean)
+       ((and sender-id (not (string-empty-p (string-trim sender-id))))
+        (string-trim sender-id))
+       (t "SMS/System")))))
+
+(defun gm-chat-refresh ()
+  "Reload messages for the current conversation buffer asynchronously."
+  (interactive)
+  (unless gm--conv-id (user-error "Not in a GM chat buffer"))
+  (let ((buf (current-buffer))
+        (conv-id gm--conv-id)
+        (conv-name gm--conv-name))
+    (gm--json-cmd-async
+     (format "chats show %s --limit 40" (shell-quote-argument conv-id))
+     (lambda (data)
+       (when (buffer-live-p buf)
+         (with-current-buffer buf
+           (let* ((conv (gethash "conversation" data))
+                  (msgs (gethash "messages" data))
+                  (pmap (gm--participant-map conv))
+                  (inhibit-read-only t))
+             (erase-buffer)
+             (insert (propertize
+                      (format " %s  ·  [r] reply  [g] refresh  [d] media\n" conv-name)
+                      'face 'gm-header-face))
+             (insert (propertize (make-string 60 ?─) 'face 'gm-timestamp-face) "\n\n")
+             (dolist (m msgs)
+               (let* ((msg-id (gethash "message_id" m))
+                      (from-me (gethash "is_from_me" m))
+                      (sender (gm--sender-label m pmap))
+                      (ts (gm--format-time (gethash "timestamp_ms" m)))
+                      (body (or (gethash "body" m) ""))
+                      (has-media (or (gethash "media_id" m)
+                                     (gethash "mime_type" m)
+                                     (string-empty-p (string-trim body)))))
+                 (unless (gm--system-noise-p body)
+                   (let ((start (point)))
+                     (insert (propertize sender 'face (if from-me 'gm-me-face 'gm-them-face))
+                             "  "
+                             (propertize ts 'face 'gm-timestamp-face)
+                             "\n")
+                     (unless (string-empty-p (string-trim body))
+                       (insert "  " body "\n"))
+                     (when has-media
+                       (insert "  " (propertize "[media: press 'd' to load]" 'face 'gm-media-face) "\n"))
+                     (insert "\n")
+                     (put-text-property start (point) 'gm-message-id msg-id)))))
+             (goto-char (point-max)))))))))
 
 (defun gm-open-chat (conv-id conv-name)
   "Open a chat buffer for CONV-ID named CONV-NAME in the main window."
@@ -253,34 +269,6 @@
          (with-current-buffer buf
            (gm-chat-refresh)))))))
 
-(defun gm--ssh-cmd-async (remote-cmd callback)
-  "Run REMOTE-CMD asynchronously on `gm-ssh-host', calling CALLBACK with stdout."
-  (let ((out-buf (generate-new-buffer " *gm-ssh-out*")))
-    (make-process
-     :name "gm-ssh"
-     :buffer out-buf
-     :command (list "ssh" gm-ssh-host remote-cmd)
-     :sentinel
-     (lambda (proc _event)
-       (when (memq (process-status proc) '(exit signal))
-         (let ((exit-code (process-exit-status proc))
-               (output (with-current-buffer out-buf (buffer-string))))
-           (kill-buffer out-buf)
-           (if (zerop exit-code)
-               (when callback (funcall callback output))
-             (message "gmcli failed (%d): %s" exit-code (string-trim output)))))))))
-
-(defun gm--json-cmd-async (args callback)
-  "Run gmcli with --json and ARGS asynchronously, passing parsed JSON to CALLBACK."
-  (gm--ssh-cmd-async
-   (format "%s --json %s" gm-remote-bin args)
-   (lambda (out)
-     (let ((data (json-parse-string out
-                                    :object-type 'hash-table
-                                    :array-type 'list
-                                    :null-object nil
-                                    :false-object nil)))
-       (when callback (funcall callback data))))))
 ;;; --- Push-based DB watcher & desktop notifications ---
 
 (require 'notifications)
@@ -352,5 +340,63 @@
       (delete-process gm--watch-proc)
       (setq gm--watch-proc nil))))
 
+;;; --- Faces ---
+
+(defface gm-header-face
+  '((t :inherit bold :extend t))
+  "Face for conversation header line.")
+
+(defface gm-me-face
+  '((t :inherit font-lock-keyword-face :weight bold))
+  "Face for outgoing messages.")
+
+(defface gm-them-face
+  '((t :inherit font-lock-function-name-face :weight bold))
+  "Face for incoming senders.")
+
+(defface gm-timestamp-face
+  '((t :inherit shadow))
+  "Face for message timestamps.")
+
+(defface gm-media-face
+  '((t :inherit link :underline t))
+  "Face for media attachment indicators.")
+
+;;; --- Chat list mode (*gm-chats*) ---
+
+(defvar gm-chats-mode-map
+  (let ((map (make-sparse-keymap)))
+    (define-key map (kbd "RET") #'gm-open-chat-at-point)
+    (define-key map (kbd "g") #'gm-chats-refresh)
+    map))
+
+(define-derived-mode gm-chats-mode tabulated-list-mode "GM-Chats"
+  "Major mode for listing Google Messages conversations."
+  (setq tabulated-list-format [("!" 2 t)
+                               ("Conversation" 26 t)]
+        tabulated-list-padding 1
+        tabulated-list-sort-key nil)
+  (tabulated-list-init-header))
+
+(defun gm-chats-refresh ()
+  "Fetch and display the conversation list asynchronously."
+  (interactive)
+  (let ((buf (get-buffer "*gm-chats*")))
+    (gm--json-cmd-async
+     "chats list --limit 50"
+     (lambda (chats)
+       (when (buffer-live-p buf)
+         (with-current-buffer buf
+           (setq tabulated-list-entries
+                 (mapcar (lambda (c)
+                           (let* ((id (gethash "conversation_id" c))
+                                  (raw-name (string-trim (or (gethash "name" c) "")))
+                                  (name (if (string-empty-p raw-name) "(Unnamed)" raw-name))
+                                  (unread (if (gethash "unread" c)
+                                              (propertize "●" 'face 'gm-me-face)
+                                            " ")))
+                             (list id (vector unread name))))
+                         chats))
+           (tabulated-list-print t)))))))
 (provide 'gm)
 ;;; gm.el ends here
