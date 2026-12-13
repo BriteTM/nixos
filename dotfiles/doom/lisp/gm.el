@@ -155,11 +155,13 @@
       "You"
     (let* ((sender-id (gethash "sender_id" msg))
            (mapped (and sender-id (cdr (assoc sender-id pmap))))
-           (clean (and mapped (string-trim mapped))))
+           (clean (and mapped (string-trim mapped)))
+           (raw-id (and sender-id (string-trim sender-id))))
       (cond
        ((and clean (not (string-empty-p clean))) clean)
-       ((and sender-id (not (string-empty-p (string-trim sender-id))))
-        (string-trim sender-id))
+       ((and raw-id (string-match-p "\\`[0-9]+\\'" raw-id) (<= (length raw-id) 6))
+        (format "Shortcode %s" raw-id))
+       ((and raw-id (not (string-empty-p raw-id))) raw-id)
        (t "SMS/System")))))
 
 (defun gm-chat-refresh ()
@@ -228,6 +230,65 @@
 
 ;;; --- Conversation buffer mode (*gm-chat: <Name>*) ---
 
+(defface gm-composer-border-face
+  '((t :inherit font-lock-comment-face))
+  "Face for composer separator line.")
+
+(defvar-local gm--target-chat-buf nil)
+(defvar-local gm--target-conv-id nil)
+(defvar-local gm--target-conv-name nil)
+
+(defvar gm-compose-mode-map
+  (let ((map (make-sparse-keymap)))
+    (set-keymap-parent map text-mode-map)
+    (define-key map (kbd "RET") #'gm-compose-send)
+    (define-key map (kbd "<return>") #'gm-compose-send)
+    (define-key map (kbd "S-RET") #'newline)
+    (define-key map (kbd "<S-return>") #'newline)
+    (define-key map (kbd "C-j") #'newline)
+    (define-key map (kbd "C-c C-k") #'gm-compose-cancel)
+    map))
+
+(define-derived-mode gm-compose-mode text-mode "GM-Compose"
+  "Major mode for composing a Google Messages reply."
+  (visual-line-mode 1))
+
+(defun gm-compose-cancel ()
+  "Close the compose window without sending."
+  (interactive)
+  (let ((win (selected-window)))
+    (kill-buffer (current-buffer))
+    (when (window-live-p win)
+      (delete-window win))))
+
+(defun gm-compose-send ()
+  "Send the current compose buffer text asynchronously and clear the input box."
+  (interactive)
+  (unless gm--target-conv-id
+    (user-error "No target conversation bound"))
+  (let* ((raw-text (buffer-substring-no-properties (point-min) (point-max)))
+         (text (string-trim raw-text))
+         (comp-buf (current-buffer))
+         (chat-buf gm--target-chat-buf)
+         (conv-id gm--target-conv-id))
+    (when (string-empty-p text)
+      (user-error "Cannot send an empty message"))
+    (erase-buffer)
+    (message "Sending...")
+    (gm--ssh-cmd-async
+     (format "%s --read-only=false send text --to %s --message %s"
+             gm-remote-bin
+             (shell-quote-argument conv-id)
+             (shell-quote-argument text))
+     (lambda (_out)
+       (message "Sent.")
+       (when (buffer-live-p chat-buf)
+         (with-current-buffer chat-buf
+           (gm-chat-refresh)))
+       (when (buffer-live-p comp-buf)
+         (with-current-buffer comp-buf
+           (goto-char (point-max))))))))
+
 (defvar gm-chat-mode-map
   (let ((map (make-sparse-keymap)))
     (define-key map (kbd "g") #'gm-chat-refresh)
@@ -250,24 +311,27 @@
                       (or (gethash "name" p) (gethash "formatted_number" p) "Unknown")))
               (json-parse-string raw :object-type 'hash-table :array-type 'list)))))
 
-(defun gm-chat-send (text)
-  "Send TEXT asynchronously to the current conversation."
-  (interactive (list (read-string (format "Send to %s: " gm--conv-name))))
-  (when (string-empty-p (string-trim text))
-    (user-error "Empty message canceled"))
-  (let ((buf (current-buffer))
-        (conv-id gm--conv-id))
-    (message "Sending...")
-    (gm--ssh-cmd-async
-     (format "%s --read-only=false send text --to %s --message %s"
-             gm-remote-bin
-             (shell-quote-argument conv-id)
-             (shell-quote-argument text))
-     (lambda (_out)
-       (message "Sent.")
-       (when (buffer-live-p buf)
-         (with-current-buffer buf
-           (gm-chat-refresh)))))))
+(defun gm-chat-send ()
+  "Open or focus a message box below the current conversation."
+  (interactive)
+  (unless gm--conv-id
+    (user-error "Not in a GM chat buffer"))
+  (let* ((chat-buf (current-buffer))
+         (conv-id gm--conv-id)
+         (conv-name gm--conv-name)
+         (comp-buf (get-buffer-create (format "*gm-compose: %s*" conv-name)))
+         (win (or (get-buffer-window comp-buf)
+                  (split-window (selected-window) -6 'below))))
+    (select-window win)
+    (set-window-buffer win comp-buf)
+    (set-window-dedicated-p win t)
+    (unless (derived-mode-p 'gm-compose-mode)
+      (gm-compose-mode))
+    (setq gm--target-chat-buf chat-buf
+          gm--target-conv-id conv-id
+          gm--target-conv-name conv-name)
+    (goto-char (point-max))
+    (message "Type message, RET to send, S-RET for newline, C-c C-k to cancel")))
 
 ;;; --- Push-based DB watcher & desktop notifications ---
 
