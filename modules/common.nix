@@ -97,6 +97,7 @@
 
     # Apps
     inputs.luciole.packages.${pkgs.stdenv.hostPlatform.system}.default
+    luakit
     discord
     localsend
     prismlauncher

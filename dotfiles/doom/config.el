@@ -1,7 +1,7 @@
 ;;; $DOOMDIR/config.el -*- lexical-binding: t; -*-
 
 ;; Theme & Font
-(setq doom-font (font-spec :family "JetBrainsMono Nerd Font" :size 42 :weight 'semi-light)
+(setq doom-font (font-spec :family "JetBrainsMono Nerd Font" :size 32 :weight 'semi-light)
       doom-theme 'gruber-darker)
 
 (custom-set-faces!
@@ -28,6 +28,18 @@
       :desc "Cycle theme"          "t t" #'my/cycle-theme
       :desc "Toggle Pinout"        "t p" #'my/toggle-image-popup
       :desc "Show line diagnostic" "c d" #'my/show-flymake-error)
+(map! :leader
+      :desc "Google Messages" "o m" #'gm-chats)
+
+(after! gm
+  (map! :map gm-chats-mode-map
+        :n "RET" #'gm-open-chat-at-point
+        :n "gr"  #'gm-chats-refresh)
+  (map! :map gm-chat-mode-map
+        :n "gr" #'gm-chat-refresh
+        :n "r"  #'gm-chat-send
+        :n "i"  #'gm-chat-send
+        :n "d"  #'gm-insert-media-at-point))
 
 ;; Completion & Diagnostics
 (after! corfu
@@ -81,3 +93,12 @@
 (load! "lisp/themes")
 (load! "lisp/popups")
 (load! "lisp/dape-probe-rs")
+(load! "lisp/gm")
+
+(require 'gm)
+
+;; Expose PlatformIO RISC-V toolchain to Eglot / clangd
+(let ((pio-riscv-bin (expand-file-name "~/.platformio/packages/toolchain-riscv32-esp/bin")))
+  (when (file-directory-p pio-riscv-bin)
+    (add-to-list 'exec-path pio-riscv-bin)
+    (setenv "PATH" (concat pio-riscv-bin ":" (getenv "PATH")))))

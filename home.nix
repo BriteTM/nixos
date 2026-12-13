@@ -27,4 +27,15 @@
     vim = "nvim";
     nrs = "sudo nixos-rebuild switch";
   };
+
+  programs.ssh = {
+  enable = true;
+  matchBlocks."chasm" = {
+    hostname = "100.102.33.65";
+    user = "britessh";
+    controlMaster = "auto";
+    controlPath = "~/.ssh/cm-%r@%h:%p";
+    controlPersist = "10m";
+  };
+};
 }
