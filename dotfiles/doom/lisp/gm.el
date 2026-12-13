@@ -1,11 +1,32 @@
 ;;; gm.el --- Native Emacs frontend for gmcli (Google Messages) -*- lexical-binding: t; -*-
 
+;; Package-Requires: ((emacs "28.1"))
+
+;;; Commentary:
+
+;; A chat-app style frontend for gmcli:
+;;
+;;   - a left sidebar of conversations (avatar badges, unread dots, times)
+;;   - chat buffers with message bubbles, grouped by sender, with date
+;;     separators, a pinned header and inline images
+;;   - a compose box with a placeholder and a pinned header
+;;
+;; M-x gm-chats      open the messenger
+;; M-x gm-watch-mode live updates and desktop notifications
+
+;;; Code:
+
 (require 'json)
-(require 'tabulated-list)
+(require 'seq)
+(require 'subr-x)
+(require 'time-date)
+(require 'notifications)
 
 (defgroup gm nil
   "Google Messages frontend via gmcli."
   :group 'applications)
+
+;;; --- Options ---
 
 (defcustom gm-ssh-host "chasm"
   "SSH host (from ~/.ssh/config) where gmcli runs."
@@ -23,8 +44,101 @@
   "Maximum pixel width for inline images."
   :type 'integer)
 
+(defcustom gm-sidebar-width 34
+  "Width in columns of the conversation sidebar."
+  :type 'integer)
+
+(defcustom gm-sidebar-line-spacing 0.3
+  "Extra line spacing in the sidebar, or nil for none."
+  :type '(choice (const :tag "None" nil) number))
+
+(defcustom gm-bubble-max-width 56
+  "Maximum text width, in columns, of a message bubble."
+  :type 'integer)
+
+(defcustom gm-group-gap-seconds 300
+  "Messages from one sender closer together than this share a group."
+  :type 'integer)
+
+(defcustom gm-compose-height 6
+  "Total height in lines of the compose window, header line included."
+  :type 'integer)
+
+;;; --- Faces ---
+;; Bubble colours only set a background, so text keeps the theme's
+;; foreground.  Override these in your theme if you want different tints.
+
+(defface gm-bubble-me
+  '((((class color) (background dark))  :background "#2b4c7e")
+    (((class color) (background light)) :background "#cfe0ff"))
+  "Face for your own message bubbles.")
+
+(defface gm-bubble-them
+  '((((class color) (background dark))  :background "#2a2d34")
+    (((class color) (background light)) :background "#e8eaf0"))
+  "Face for other people's message bubbles.")
+
+(defface gm-header-face
+  '((t :inherit bold))
+  "Face for conversation titles.")
+
+(defface gm-me-face
+  '((t :inherit font-lock-keyword-face :weight bold))
+  "Accent face (unread markers).")
+
+(defface gm-them-face
+  '((t :inherit font-lock-function-name-face :weight bold))
+  "Face for incoming sender names.")
+
+(defface gm-sender-face
+  '((t :inherit gm-them-face))
+  "Face for the sender line above a group of bubbles.")
+
+(defface gm-timestamp-face
+  '((t :inherit shadow))
+  "Face for message timestamps.")
+
+(defface gm-date-face
+  '((t :inherit shadow))
+  "Face for date separators.")
+
+(defface gm-hint-face
+  '((t :inherit shadow))
+  "Face for key hints and placeholders.")
+
+(defface gm-media-face
+  '((t :inherit link))
+  "Face for media attachment buttons.")
+
+(defface gm-unread-face
+  '((t :inherit bold))
+  "Face for the name of a conversation with unread messages.")
+
+(defface gm-unread-dot-face
+  '((t :inherit gm-me-face))
+  "Face for the unread dot.")
+
+(defface gm-composer-border-face
+  '((t :inherit font-lock-comment-face))
+  "Face for composer separator line.")
+
+(defconst gm--avatar-colors
+  '("#8ab4f8" "#f28b82" "#81c995" "#fdd663"
+    "#c58af9" "#78d9ec" "#ff8bcb" "#fcad70")
+  "Badge backgrounds; one is picked per conversation name.")
+
+;;; --- State ---
+
 (defvar-local gm--conv-id nil)
 (defvar-local gm--conv-name nil)
+(defvar-local gm--chat-data nil
+  "Last parsed `chats show' payload for this chat buffer.")
+(defvar-local gm--render-width nil
+  "Window width the chat buffer was last rendered for.")
+(defvar-local gm--target-chat-buf nil)
+(defvar-local gm--target-conv-id nil)
+(defvar-local gm--target-conv-name nil)
+(defvar-local gm--placeholder-ov nil)
 
 ;;; --- Remote execution helpers ---
 
@@ -65,27 +179,144 @@
         (error "gmcli failed (%d): %s" exit-code (string-trim (buffer-string))))
       (buffer-string))))
 
-(defun gm--json-cmd (args)
-  "Run gmcli with --json and ARGS, returning parsed JSON (hash-tables/vectors)."
-  (let* ((cmd (format "%s --json %s" gm-remote-bin args))
-         (out (gm--ssh-cmd cmd)))
-    (json-parse-string out :object-type 'hash-table :array-type 'list :null-object nil :false-object nil)))
+;;; --- Time helpers ---
+
+(defun gm--ms-to-time (ms)
+  "Convert epoch milliseconds MS to a time value."
+  (/ (or ms 0) 1000.0))
 
 (defun gm--format-time (ms)
   "Format epoch milliseconds MS into a readable timestamp."
   (if (and ms (> ms 0))
-      (format-time-string "%Y-%m-%d %H:%M" (seconds-to-time (/ ms 1000.0)))
+      (format-time-string "%Y-%m-%d %H:%M" (gm--ms-to-time ms))
     ""))
+
+(defun gm--clock (ms)
+  "Format MS as HH:MM."
+  (format-time-string "%H:%M" (gm--ms-to-time ms)))
+
+(defun gm--day-key (ms)
+  "Return a calendar-day key for MS."
+  (format-time-string "%Y-%m-%d" (gm--ms-to-time ms)))
+
+(defun gm--days-ago (ms)
+  "Number of calendar days between MS and now."
+  (- (time-to-days (current-time)) (time-to-days (gm--ms-to-time ms))))
+
+(defun gm--relative-time (ms)
+  "Short, sidebar-friendly time for MS: 18:43, Yest, Mon, Dec 3."
+  (if (not (and ms (> ms 0)))
+      ""
+    (let ((then (gm--ms-to-time ms))
+          (days (gm--days-ago ms)))
+      (cond ((<= days 0) (format-time-string "%H:%M" then))
+            ((= days 1) "Yest")
+            ((< days 7) (format-time-string "%a" then))
+            ((string= (format-time-string "%Y" then) (format-time-string "%Y"))
+             (format-time-string "%b %-d" then))
+            (t (format-time-string "%b %Y" then))))))
+
+(defun gm--date-label (ms)
+  "Label for a date separator at MS."
+  (let ((then (gm--ms-to-time ms))
+        (days (gm--days-ago ms)))
+    (cond ((<= days 0) "Today")
+          ((= days 1) "Yesterday")
+          ((< days 7) (format-time-string "%A" then))
+          ((string= (format-time-string "%Y" then) (format-time-string "%Y"))
+           (format-time-string "%A, %B %-d" then))
+          (t (format-time-string "%B %-d, %Y" then)))))
+
+;;; --- Small rendering helpers ---
+
+(defun gm--initial (name)
+  "First letter of NAME, or # when it has none (phone numbers)."
+  (if (string-match "[[:alpha:]]" name)
+      (upcase (match-string 0 name))
+    "#"))
+
+(defun gm--avatar-face (name)
+  "Anonymous face for NAME's badge."
+  (list :background (nth (mod (sxhash-equal name) (length gm--avatar-colors))
+                         gm--avatar-colors)
+        :foreground "#16181d"
+        :weight 'bold))
+
+(defun gm--avatar (name &optional as-display)
+  "Return a 3-column badge for NAME.
+With AS-DISPLAY, return plain spaces carrying the badge as a display
+property, so overlays such as `hl-line' cannot repaint its background."
+  (let ((s (propertize (format " %s " (gm--initial name))
+                       'face (gm--avatar-face name))))
+    (if as-display (propertize "   " 'display s) s)))
+
+(defun gm--chat-display-name (c)
+  "Display name for chat-list entry C."
+  (let ((raw (string-trim (or (gethash "name" c) ""))))
+    (if (string-empty-p raw) "(Unnamed)" raw)))
+
+(defun gm--content-width (win)
+  "Body width of WIN in columns, or 80 when it is not displayed."
+  (if (window-live-p win) (window-body-width win) 80))
+
+(defun gm--bubble-width (win)
+  "Maximum bubble text width for WIN."
+  (max 16 (min gm-bubble-max-width
+               (floor (* 0.75 (gm--content-width win))))))
+
+(defun gm--wrap-text (text width)
+  "Word-wrap TEXT to WIDTH columns, keeping explicit newlines.  Return lines."
+  (let (lines)
+    (dolist (para (split-string text "\n"))
+      (if (string-empty-p (string-trim para))
+          (push "" lines)
+        (let ((cur ""))
+          (dolist (word (split-string para " " t))
+            (while (> (string-width word) width)
+              (unless (string-empty-p cur)
+                (push cur lines)
+                (setq cur ""))
+              (let ((head (truncate-string-to-width word width)))
+                (push head lines)
+                (setq word (substring word (length head)))))
+            (cond ((string-empty-p cur) (setq cur word))
+                  ((<= (+ (string-width cur) 1 (string-width word)) width)
+                   (setq cur (concat cur " " word)))
+                  (t (push cur lines)
+                     (setq cur word))))
+          (unless (string-empty-p cur) (push cur lines)))))
+    (or (nreverse lines) (list ""))))
+
+(defun gm--right-pad (cols)
+  "Whitespace that right-aligns COLS columns of text, leaving a 1-column margin."
+  (propertize " " 'display `(space :align-to (- right ,(1+ cols)))))
 
 ;;; --- Media download & inline rendering ---
 
+(defvar gm-media-button-map
+  (let ((map (make-sparse-keymap)))
+    (define-key map (kbd "RET") #'gm-insert-media-at-point)
+    (define-key map [mouse-1] #'gm-media-click)
+    map)
+  "Keymap on the \"Load image\" button.")
+
+(defun gm--media-path (message-id)
+  "Local cache path for MESSAGE-ID."
+  (expand-file-name message-id gm-media-cache-dir))
+
+(defun gm--media-cached-p (message-id)
+  "Non-nil if MESSAGE-ID's media is already cached locally."
+  (let ((f (gm--media-path message-id)))
+    (and (file-exists-p f)
+         (> (file-attribute-size (file-attributes f)) 0))))
+
 (defun gm--fetch-media (message-id)
-  "Download media for MESSAGE-ID via gmcli and cache locally. Return local path."
+  "Download media for MESSAGE-ID via gmcli and cache locally.  Return local path."
   (make-directory gm-media-cache-dir t)
-  (let* ((local-path (expand-file-name message-id gm-media-cache-dir))
+  (let* ((local-path (gm--media-path message-id))
          (remote-tmp (format "/tmp/gm-media-%s" message-id)))
-    (unless (file-exists-p local-path)
-      ;; Download & decrypt on Chasm, then stream bytes back over SSH
+    (unless (gm--media-cached-p message-id)
+      ;; Download & decrypt remotely, then stream the bytes back over SSH.
       (gm--ssh-cmd (format "%s media download --message %s --out %s"
                            gm-remote-bin
                            (shell-quote-argument message-id)
@@ -97,53 +328,79 @@
           (call-process "ssh" nil t nil gm-ssh-host
                         (format "cat %s && rm -f %s"
                                 (shell-quote-argument remote-tmp)
-                                (shell-quote-argument remote-tmp))))))
+                                (shell-quote-argument remote-tmp)))))
+      (unless (gm--media-cached-p message-id)
+        (ignore-errors (delete-file local-path))
+        (error "gm: media download produced no data")))
     local-path))
 
+(defun gm--insert-media-row (msg-id from-me)
+  "Insert the image for MSG-ID if cached, else a \"Load image\" button.
+No trailing newline is inserted."
+  (let ((img (and (display-graphic-p)
+                  (gm--media-cached-p msg-id)
+                  (condition-case nil
+                      (create-image (gm--media-path msg-id) nil nil
+                                    :max-width gm-image-max-width
+                                    :ascent 'center)
+                    (error nil)))))
+    (if img
+        (let ((px (ceiling (car (image-size img t)))))
+          (insert (if from-me
+                      (propertize " " 'display
+                                  `(space :align-to (- right (,(+ px 12)))))
+                    " "))
+          (insert-image img "[image]"))
+      (let* ((label " Load image ")
+             (prefix (if from-me (gm--right-pad (string-width label)) " ")))
+        (insert (propertize (concat prefix (propertize label 'face 'gm-media-face))
+                            'gm-media-placeholder t
+                            'gm-media-from-me from-me
+                            'mouse-face 'highlight
+                            'keymap gm-media-button-map
+                            'help-echo "RET or click to download this image"))))))
+
 (defun gm-insert-media-at-point ()
-  "Download and display inline image for the message at point."
+  "Download and display the image of the message at point, in place."
   (interactive)
   (let ((msg-id (get-text-property (point) 'gm-message-id)))
-    (unless msg-id
-      (user-error "No message at point"))
-    (message "Downloading media for message %s..." msg-id)
-    (let* ((file (gm--fetch-media msg-id))
-           (img (create-image file nil nil :max-width gm-image-max-width))
-           (inhibit-read-only t))
-      (save-excursion
-        (end-of-line)
-        (insert "\n")
-        (insert-image img "[image]")
-        (insert "\n")))))
+    (unless msg-id (user-error "No message at point"))
+    (let* ((beg (or (previous-single-property-change
+                     (min (1+ (point)) (point-max)) 'gm-message-id)
+                    (point-min)))
+           (end (or (next-single-property-change (point) 'gm-message-id)
+                    (point-max)))
+           (pos (text-property-any beg end 'gm-media-placeholder t)))
+      (unless pos (user-error "No unloaded media in this message"))
+      (let ((from-me (get-text-property pos 'gm-media-from-me))
+            (pend (next-single-property-change pos 'gm-media-placeholder nil end))
+            (inhibit-read-only t))
+        (message "Downloading media for message %s..." msg-id)
+        (gm--fetch-media msg-id)
+        (save-excursion
+          (delete-region pos pend)
+          (goto-char pos)
+          (gm--insert-media-row msg-id from-me)
+          (put-text-property pos (point) 'gm-message-id msg-id))
+        (message "")))))
 
-;;; --- Chat list mode (*gm-chats*) ---
+(defun gm-media-click (event)
+  "Load the image under the mouse EVENT."
+  (interactive "e")
+  (mouse-set-point event)
+  (gm-insert-media-at-point))
 
-;;;###autoload
-(defun gm--open-sidebar ()
-  "Open or focus the `*gm-chats*' left sidebar."
-  (let* ((buf (get-buffer-create "*gm-chats*"))
-         (win (display-buffer-in-side-window
-               buf
-               '((side . left)
-                 (slot . 0)
-                 (window-width . 32)
-                 (window-parameters . ((no-delete-other-windows . t)))))))
-    (select-window win)
-    (unless (derived-mode-p 'gm-chats-mode)
-      (gm-chats-mode))
-    (set-window-dedicated-p win t)
-    (gm-chats-refresh)))
+;;; --- Participants and senders ---
 
-;;;###autoload
-(defun gm-chats ()
-  "Toggle a dedicated Google Messages workspace with the chat sidebar."
-  (interactive)
-  (if (fboundp '+workspace-switch)
-      (if (string= (+workspace-current-name) "messages")
-          (+workspace/other)
-        (+workspace-switch "messages" t)
-        (gm--open-sidebar))
-    (gm--open-sidebar)))
+(defun gm--participant-map (conv)
+  "Build an alist of (id . name) from CONV's participants_json."
+  (let ((raw (gethash "participants_json" conv)))
+    (when (and raw (not (string-empty-p raw)))
+      (mapcar (lambda (p)
+                (cons (gethash "id" p)
+                      (or (gethash "name" p) (gethash "formatted_number" p) "Unknown")))
+              (json-parse-string raw :object-type 'hash-table :array-type 'list)))))
+
 (defun gm--system-noise-p (body)
   "Return non-nil if BODY is a synthetic Google Messages status line."
   (or (string-prefix-p "RCS chat with " body)
@@ -164,49 +421,143 @@
        ((and raw-id (not (string-empty-p raw-id))) raw-id)
        (t "SMS/System")))))
 
+;;; --- Chat buffer rendering ---
+
+(defun gm--same-group-p (a b)
+  "Non-nil if messages A and B belong in one visual group."
+  (and a b
+       (eq (and (gethash "is_from_me" a) t) (and (gethash "is_from_me" b) t))
+       (equal (gethash "sender_id" a) (gethash "sender_id" b))
+       (let ((ta (or (gethash "timestamp_ms" a) 0))
+             (tb (or (gethash "timestamp_ms" b) 0)))
+         (and (string= (gm--day-key ta) (gm--day-key tb))
+              (< (abs (- tb ta)) (* 1000 gm-group-gap-seconds))))))
+
+(defun gm--insert-date-separator (ms win-width)
+  "Insert a centered date separator for MS."
+  (let* ((label (format " %s " (gm--date-label ms)))
+         (total (min (1- win-width) 56))
+         (dashes (max 2 (/ (- total (string-width label)) 2)))
+         (pad (max 0 (/ (- win-width (+ (string-width label) (* 2 dashes))) 2))))
+    (insert (make-string pad ?\s)
+            (propertize (concat (make-string dashes ?─) label (make-string dashes ?─))
+                        'face 'gm-date-face)
+            "\n\n")))
+
+(defun gm--insert-bubble (text from-me width)
+  "Insert TEXT as a bubble at most WIDTH columns wide, aligned by FROM-ME."
+  (let* ((face (if from-me 'gm-bubble-me 'gm-bubble-them))
+         (lines (gm--wrap-text text width))
+         (inner (apply #'max (mapcar #'string-width lines)))
+         (bw (+ inner 2)))
+    (dolist (l lines)
+      (insert (if from-me (gm--right-pad bw) " ")
+              (propertize (concat " " l (make-string (- inner (string-width l)) ?\s) " ")
+                          'face face)
+              "\n"))))
+
+(defun gm--insert-time-line (ms from-me)
+  "Insert a small timestamp line for MS, aligned by FROM-ME."
+  (let ((ts (gm--clock ms)))
+    (insert (if from-me (gm--right-pad (string-width ts)) "  ")
+            (propertize ts 'face 'gm-timestamp-face)
+            "\n")))
+
+(defun gm--render-chat ()
+  "Redraw the current chat buffer from `gm--chat-data'."
+  (when gm--chat-data
+    (let* ((data gm--chat-data)
+           (conv (gethash "conversation" data))
+           (msgs (gethash "messages" data))
+           (pmap (gm--participant-map conv))
+           (win (get-buffer-window (current-buffer) t))
+           (total-w (gm--content-width win))
+           (bw (gm--bubble-width win))
+           (visible (seq-remove
+                     (lambda (m) (gm--system-noise-p (or (gethash "body" m) "")))
+                     msgs))
+           (others (delete-dups
+                    (mapcar (lambda (m) (gm--sender-label m pmap))
+                            (seq-remove (lambda (m) (gethash "is_from_me" m))
+                                        visible))))
+           (multi (> (length others) 1))
+           (conv-name (downcase (string-trim (or gm--conv-name ""))))
+           (inhibit-read-only t)
+           (prev nil)
+           (prev-day nil)
+           (rest visible))
+      (setq gm--render-width total-w)
+      (erase-buffer)
+      (insert "\n")
+      (while rest
+        (let* ((m (pop rest))
+               (next (car rest))
+               (ts (or (gethash "timestamp_ms" m) 0))
+               (day (gm--day-key ts))
+               (from-me (and (gethash "is_from_me" m) t))
+               (new-day (not (equal day prev-day)))
+               (starts (or new-day (not (gm--same-group-p prev m))))
+               (ends (not (gm--same-group-p m next)))
+               (body (replace-regexp-in-string
+                      "\t" "    "
+                      (replace-regexp-in-string
+                       "\r" "" (string-trim (or (gethash "body" m) "")))))
+               (msg-id (gethash "message_id" m))
+               (has-media (and msg-id
+                               (or (gethash "media_id" m)
+                                   (gethash "mime_type" m)
+                                   (string-empty-p body))))
+               (label (and (not from-me) (gm--sender-label m pmap)))
+               start)
+          (when new-day (gm--insert-date-separator ts total-w))
+          (unless starts (insert (propertize "\n" 'face '(:height 0.3))))
+          (setq start (point))
+          (when (and starts label
+                     (or multi (not (string= (downcase (string-trim label))
+                                             conv-name))))
+            (insert "  " (propertize label 'face 'gm-sender-face) "\n"))
+          (unless (string-empty-p body)
+            (gm--insert-bubble body from-me bw))
+          (when has-media
+            (gm--insert-media-row msg-id from-me)
+            (insert "\n"))
+          (when ends (gm--insert-time-line ts from-me))
+          (when msg-id (put-text-property start (point) 'gm-message-id msg-id))
+          (when ends (insert "\n"))
+          (setq prev m
+                prev-day day)))
+      (goto-char (point-max))
+      (dolist (w (get-buffer-window-list (current-buffer) nil t))
+        (set-window-point w (point-max))))))
+
+(defun gm--chat-header ()
+  "Header line for chat buffers."
+  (let ((name (or gm--conv-name "")))
+    (concat " " (gm--avatar name) "  "
+            (propertize name 'face 'gm-header-face)
+            (propertize " " 'display '(space :align-to (- right 31)))
+            (propertize "r reply · gr refresh · d image" 'face 'gm-hint-face))))
+
+(defun gm--chat-resized (&rest _)
+  "Re-wrap bubbles when the window width changed."
+  (when (and gm--chat-data (derived-mode-p 'gm-chat-mode))
+    (let ((w (gm--content-width (get-buffer-window (current-buffer) t))))
+      (unless (eql w gm--render-width)
+        (gm--render-chat)))))
+
 (defun gm-chat-refresh ()
   "Reload messages for the current conversation buffer asynchronously."
   (interactive)
   (unless gm--conv-id (user-error "Not in a GM chat buffer"))
   (let ((buf (current-buffer))
-        (conv-id gm--conv-id)
-        (conv-name gm--conv-name))
+        (conv-id gm--conv-id))
     (gm--json-cmd-async
      (format "chats show %s --limit 40" (shell-quote-argument conv-id))
      (lambda (data)
        (when (buffer-live-p buf)
          (with-current-buffer buf
-           (let* ((conv (gethash "conversation" data))
-                  (msgs (gethash "messages" data))
-                  (pmap (gm--participant-map conv))
-                  (inhibit-read-only t))
-             (erase-buffer)
-             (insert (propertize
-                      (format " %s  ·  [r] reply  [g] refresh  [d] media\n" conv-name)
-                      'face 'gm-header-face))
-             (insert (propertize (make-string 60 ?─) 'face 'gm-timestamp-face) "\n\n")
-             (dolist (m msgs)
-               (let* ((msg-id (gethash "message_id" m))
-                      (from-me (gethash "is_from_me" m))
-                      (sender (gm--sender-label m pmap))
-                      (ts (gm--format-time (gethash "timestamp_ms" m)))
-                      (body (or (gethash "body" m) ""))
-                      (has-media (or (gethash "media_id" m)
-                                     (gethash "mime_type" m)
-                                     (string-empty-p (string-trim body)))))
-                 (unless (gm--system-noise-p body)
-                   (let ((start (point)))
-                     (insert (propertize sender 'face (if from-me 'gm-me-face 'gm-them-face))
-                             "  "
-                             (propertize ts 'face 'gm-timestamp-face)
-                             "\n")
-                     (unless (string-empty-p (string-trim body))
-                       (insert "  " body "\n"))
-                     (when has-media
-                       (insert "  " (propertize "[media: press 'd' to load]" 'face 'gm-media-face) "\n"))
-                     (insert "\n")
-                     (put-text-property start (point) 'gm-message-id msg-id)))))
-             (goto-char (point-max)))))))))
+           (setq gm--chat-data data)
+           (gm--render-chat)))))))
 
 (defun gm-open-chat (conv-id conv-name)
   "Open a chat buffer for CONV-ID named CONV-NAME in the main window."
@@ -219,24 +570,46 @@
           gm--conv-name conv-name)
     (gm-chat-refresh)))
 
-(defun gm-open-chat-at-point ()
-  "Open the conversation on the current line."
-  (interactive)
-  (let* ((id (tabulated-list-get-id))
-         (entry (tabulated-list-get-entry))
-         (name (and entry (aref entry 0))))
-    (unless id (user-error "No conversation at point"))
-    (gm-open-chat id name)))
+;;; --- Chat mode ---
 
-;;; --- Conversation buffer mode (*gm-chat: <Name>*) ---
+(define-derived-mode gm-chat-mode special-mode "GM-Chat"
+  "Major mode for reading and replying to a Google Messages conversation."
+  (display-line-numbers-mode -1)
+  (visual-line-mode 1)
+  (setq-local header-line-format '(:eval (gm--chat-header)))
+  ;; Never paint the current-line highlight over bubble backgrounds.
+  (setq-local hl-line-range-function (lambda () (cons (point) (point))))
+  (add-hook 'window-size-change-functions #'gm--chat-resized nil t))
 
-(defface gm-composer-border-face
-  '((t :inherit font-lock-comment-face))
-  "Face for composer separator line.")
+(define-key gm-chat-mode-map (kbd "g") #'gm-chat-refresh)
+(define-key gm-chat-mode-map (kbd "r") #'gm-chat-send)
+(define-key gm-chat-mode-map (kbd "i") #'gm-chat-send)
+(define-key gm-chat-mode-map (kbd "d") #'gm-insert-media-at-point)
+(define-key gm-chat-mode-map (kbd "q") #'quit-window)
 
-(defvar-local gm--target-chat-buf nil)
-(defvar-local gm--target-conv-id nil)
-(defvar-local gm--target-conv-name nil)
+;;; --- Compose box ---
+
+(defconst gm--placeholder-string
+  (let ((s (propertize "Type a message…" 'face 'gm-hint-face)))
+    (put-text-property 0 1 'cursor t s)
+    s)
+  "Hint shown in an empty compose buffer.")
+
+(defun gm--compose-update-placeholder (&rest _)
+  "Show the placeholder only while the compose buffer is empty."
+  (when (overlayp gm--placeholder-ov)
+    (move-overlay gm--placeholder-ov (point-min) (point-min))
+    (overlay-put gm--placeholder-ov 'after-string
+                 (if (zerop (buffer-size)) gm--placeholder-string ""))))
+
+(defun gm--compose-header ()
+  "Header line for the compose buffer."
+  (concat " "
+          (propertize (format "Reply to %s" (or gm--target-conv-name ""))
+                      'face 'gm-header-face)
+          "   "
+          (propertize "RET send · S-RET newline · C-c C-k cancel"
+                      'face 'gm-hint-face)))
 
 (defvar gm-compose-mode-map
   (let ((map (make-sparse-keymap)))
@@ -248,6 +621,33 @@
     (define-key map (kbd "C-j") #'newline)
     (define-key map (kbd "C-c C-k") #'gm-compose-cancel)
     map))
+
+(define-derived-mode gm-compose-mode text-mode "GM-Compose"
+  "Major mode for composing a Google Messages reply."
+  (display-line-numbers-mode -1)
+  (visual-line-mode 1)
+  (setq-local header-line-format '(:eval (gm--compose-header))
+              line-prefix " "
+              wrap-prefix " ")
+  (remove-overlays (point-min) (point-max) 'gm-placeholder t)
+  (setq gm--placeholder-ov (make-overlay (point-min) (point-min) nil nil t))
+  (overlay-put gm--placeholder-ov 'gm-placeholder t)
+  (add-hook 'after-change-functions #'gm--compose-update-placeholder nil t)
+  (gm--compose-update-placeholder))
+
+(defun gm--compose-setup ()
+  "Per-buffer setup that must run after the major-mode hooks."
+  ;; Hide the vi-style ~ markers on empty lines.
+  (when (bound-and-true-p vi-tilde-fringe-mode)
+    (vi-tilde-fringe-mode -1))
+  (when (boundp 'evil-insert-state-local-map)
+    (define-key evil-insert-state-local-map (kbd "RET") #'gm-compose-send)
+    (define-key evil-insert-state-local-map (kbd "<return>") #'gm-compose-send))
+  (when (boundp 'evil-normal-state-local-map)
+    (define-key evil-normal-state-local-map (kbd "RET") #'gm-compose-send)
+    (define-key evil-normal-state-local-map (kbd "<return>") #'gm-compose-send)))
+
+(add-hook 'gm-compose-mode-hook #'gm--compose-setup)
 
 (defun gm-compose-cancel ()
   "Close the compose window without sending."
@@ -285,43 +685,6 @@
          (with-current-buffer comp-buf
            (goto-char (point-max))))))))
 
-(defvar gm-chat-mode-map
-  (let ((map (make-sparse-keymap)))
-    (define-key map (kbd "g") #'gm-chat-refresh)
-    (define-key map (kbd "r") #'gm-chat-send)
-    (define-key map (kbd "i") #'gm-chat-send)
-    (define-key map (kbd "d") #'gm-insert-media-at-point)
-    (define-key map (kbd "q") #'quit-window)
-    map))
-
-(define-derived-mode gm-chat-mode special-mode "GM-Chat"
-  "Major mode for reading and replying to a Google Messages conversation."
-  (display-line-numbers-mode -1)
-  (visual-line-mode 1))
-
-(define-derived-mode gm-compose-mode text-mode "GM-Compose"
-  "Major mode for composing a Google Messages reply."
-  (display-line-numbers-mode -1)
-  (visual-line-mode 1))
-
-(add-hook 'gm-compose-mode-hook
-          (lambda ()
-            (when (boundp 'evil-insert-state-local-map)
-              (define-key evil-insert-state-local-map (kbd "RET") #'gm-compose-send)
-              (define-key evil-insert-state-local-map (kbd "<return>") #'gm-compose-send))
-            (when (boundp 'evil-normal-state-local-map)
-              (define-key evil-normal-state-local-map (kbd "RET") #'gm-compose-send)
-              (define-key evil-normal-state-local-map (kbd "<return>") #'gm-compose-send))))
-
-(defun gm--participant-map (conv)
-  "Build an alist of (id . name) from CONV's participants_json."
-  (let ((raw (gethash "participants_json" conv)))
-    (when (and raw (not (string-empty-p raw)))
-      (mapcar (lambda (p)
-                (cons (gethash "id" p)
-                      (or (gethash "name" p) (gethash "formatted_number" p) "Unknown")))
-              (json-parse-string raw :object-type 'hash-table :array-type 'list)))))
-
 (defun gm-chat-send ()
   "Open or focus a message box below the current conversation."
   (interactive)
@@ -332,7 +695,7 @@
          (conv-name gm--conv-name)
          (comp-buf (get-buffer-create (format "*gm-compose: %s*" conv-name)))
          (win (or (get-buffer-window comp-buf)
-                  (split-window (selected-window) -5 'below))))
+                  (split-window (selected-window) (- gm-compose-height) 'below))))
     (select-window win)
     (switch-to-buffer comp-buf)
     (set-window-dedicated-p win t)
@@ -342,12 +705,146 @@
           gm--target-conv-name conv-name)
     (when (fboundp 'evil-insert-state)
       (evil-insert-state))
-    (goto-char (point-max))
-    (message "Type message, RET to send, S-RET for newline, C-c C-k to cancel")))
+    (goto-char (point-max))))
+
+;;; --- Conversation list (*gm-chats*) ---
+
+(defvar gm--unread-count 0)
+
+(defun gm--chat-row (c width)
+  "Render chat-list entry C as one row WIDTH columns wide."
+  (let* ((id (gethash "conversation_id" c))
+         (name (gm--chat-display-name c))
+         (unread (gethash "unread" c))
+         (time (gm--relative-time (gethash "last_message_time_ms" c)))
+         ;; 7 cols of dot/badge before the name, 2 after the time, 1 gap
+         (avail (max 6 (- width 10 (string-width time))))
+         (shown (truncate-string-to-width name avail nil nil "…"))
+         (row (concat
+               " "
+               (if unread (propertize "●" 'face 'gm-unread-dot-face) " ")
+               " "
+               (gm--avatar name t)
+               " "
+               (if unread (propertize shown 'face 'gm-unread-face) shown)
+               (propertize " " 'display
+                           `(space :align-to (- right ,(+ 2 (string-width time)))))
+               (propertize time 'face (if unread 'gm-unread-dot-face 'gm-timestamp-face))
+               " \n")))
+    (propertize row 'gm-conv-id id 'gm-conv-name name)))
+
+(defun gm--chats-header (unread)
+  "Header line for the sidebar showing UNREAD count."
+  (concat " " (propertize "Messages" 'face 'gm-header-face)
+          (if (> unread 0)
+              (propertize (format "  ● %d" unread) 'face 'gm-unread-dot-face)
+            "")))
+
+(defun gm--render-chats (chats)
+  "Redraw the sidebar from CHATS, keeping the cursor on the same conversation."
+  (let* ((win (get-buffer-window (current-buffer) t))
+         (anchor (if win (window-point win) (point)))
+         (cur-id (get-text-property anchor 'gm-conv-id))
+         (cur-line (line-number-at-pos anchor))
+         (width (if win (window-body-width win) gm-sidebar-width))
+         (unread 0)
+         (inhibit-read-only t))
+    (erase-buffer)
+    (dolist (c chats)
+      (when (gethash "unread" c) (setq unread (1+ unread)))
+      (insert (gm--chat-row c width)))
+    (setq gm--unread-count unread
+          header-line-format (gm--chats-header unread))
+    (goto-char (point-min))
+    (let ((pos (and cur-id (text-property-any (point-min) (point-max)
+                                              'gm-conv-id cur-id))))
+      (if pos
+          (goto-char pos)
+        (forward-line (max 0 (1- cur-line)))))
+    (dolist (w (get-buffer-window-list (current-buffer) nil t))
+      (set-window-point w (point)))))
+
+(defun gm-chats-refresh ()
+  "Fetch and display the conversation list asynchronously."
+  (interactive)
+  (let ((buf (get-buffer "*gm-chats*")))
+    (when buf
+      (gm--json-cmd-async
+       "chats list --limit 50"
+       (lambda (chats)
+         (when (buffer-live-p buf)
+           (with-current-buffer buf
+             (gm--render-chats chats))))))))
+
+(defun gm-open-chat-at-point ()
+  "Open the conversation on the current line."
+  (interactive)
+  (let ((id (get-text-property (point) 'gm-conv-id))
+        (name (get-text-property (point) 'gm-conv-name)))
+    (unless id (user-error "No conversation at point"))
+    (gm-open-chat id name)))
+
+(defun gm-chats-click (event)
+  "Open the conversation under the mouse EVENT."
+  (interactive "e")
+  (mouse-set-point event)
+  (gm-open-chat-at-point))
+
+(define-derived-mode gm-chats-mode special-mode "GM-Chats"
+  "Major mode for listing Google Messages conversations."
+  (display-line-numbers-mode -1)
+  (setq-local truncate-lines t
+              line-spacing gm-sidebar-line-spacing)
+  (hl-line-mode 1))
+
+(define-key gm-chats-mode-map (kbd "RET") #'gm-open-chat-at-point)
+(define-key gm-chats-mode-map (kbd "g") #'gm-chats-refresh)
+(define-key gm-chats-mode-map (kbd "q") #'quit-window)
+(define-key gm-chats-mode-map [mouse-1] #'gm-chats-click)
+
+(defun gm--open-sidebar ()
+  "Open or focus the `*gm-chats*' left sidebar."
+  (let* ((buf (get-buffer-create "*gm-chats*"))
+         (win (display-buffer-in-side-window
+               buf
+               `((side . left)
+                 (slot . 0)
+                 (window-width . ,gm-sidebar-width)
+                 (window-parameters . ((no-delete-other-windows . t)))))))
+    (select-window win)
+    (unless (derived-mode-p 'gm-chats-mode)
+      (gm-chats-mode))
+    (set-window-dedicated-p win t)
+    (gm-chats-refresh)))
+
+;;;###autoload
+(defun gm-chats ()
+  "Toggle a dedicated Google Messages workspace with the chat sidebar."
+  (interactive)
+  (if (fboundp '+workspace-switch)
+      (if (string= (+workspace-current-name) "messages")
+          (+workspace/other)
+        (+workspace-switch "messages" t)
+        (gm--open-sidebar))
+    (gm--open-sidebar)))
+
+;;; --- Evil integration ---
+
+(with-eval-after-load 'evil
+  (evil-set-initial-state 'gm-chats-mode 'normal)
+  (evil-set-initial-state 'gm-chat-mode 'normal)
+  (evil-define-key* '(normal motion) gm-chats-mode-map
+    (kbd "RET") #'gm-open-chat-at-point
+    "gr" #'gm-chats-refresh
+    "q" #'quit-window)
+  (evil-define-key* '(normal motion) gm-chat-mode-map
+    "gr" #'gm-chat-refresh
+    "r" #'gm-chat-send
+    "i" #'gm-chat-send
+    "d" #'gm-insert-media-at-point
+    "q" #'quit-window))
 
 ;;; --- Push-based DB watcher & desktop notifications ---
-
-(require 'notifications)
 
 (defvar gm--watch-proc nil)
 (defvar gm--watch-debounce nil)
@@ -362,7 +859,7 @@
      (let ((saw-new nil))
        (dolist (c chats)
          (let* ((id (gethash "conversation_id" c))
-                (name (or (gethash "name" c) "Unknown"))
+                (name (gm--chat-display-name c))
                 (ts (or (gethash "last_message_time_ms" c) 0))
                 (unread (gethash "unread" c))
                 (prev (gethash id gm--last-seen)))
@@ -384,14 +881,14 @@
        (setq gm--watch-initialized t)))))
 
 (defun gm--watch-filter (_proc output)
-  "Handle inotifywait output from Chasm with a 1-second debounce."
+  "Handle inotifywait output from the remote host with a 1-second debounce."
   (when (string-match-p "\\.db" output)
     (when gm--watch-debounce (cancel-timer gm--watch-debounce))
     (setq gm--watch-debounce (run-with-timer 1 nil #'gm--check-updates))))
 
 ;;;###autoload
 (define-minor-mode gm-watch-mode
-  "Watch Chasm's gmcli SQLite store over SSH for instant notifications and auto-refresh."
+  "Watch the remote gmcli SQLite store over SSH for instant notifications and auto-refresh."
   :global t
   :lighter " GM"
   (if gm-watch-mode
@@ -416,63 +913,5 @@
       (delete-process gm--watch-proc)
       (setq gm--watch-proc nil))))
 
-;;; --- Faces ---
-
-(defface gm-header-face
-  '((t :inherit bold :extend t))
-  "Face for conversation header line.")
-
-(defface gm-me-face
-  '((t :inherit font-lock-keyword-face :weight bold))
-  "Face for outgoing messages.")
-
-(defface gm-them-face
-  '((t :inherit font-lock-function-name-face :weight bold))
-  "Face for incoming senders.")
-
-(defface gm-timestamp-face
-  '((t :inherit shadow))
-  "Face for message timestamps.")
-
-(defface gm-media-face
-  '((t :inherit link :underline t))
-  "Face for media attachment indicators.")
-
-;;; --- Chat list mode (*gm-chats*) ---
-
-(defvar gm-chats-mode-map
-  (let ((map (make-sparse-keymap)))
-    (define-key map (kbd "RET") #'gm-open-chat-at-point)
-    (define-key map (kbd "g") #'gm-chats-refresh)
-    map))
-
-(define-derived-mode gm-chats-mode tabulated-list-mode "GM-Chats"
-  "Major mode for listing Google Messages conversations."
-  (setq tabulated-list-format [("!" 2 t)
-                               ("Conversation" 26 t)]
-        tabulated-list-padding 1
-        tabulated-list-sort-key nil)
-  (tabulated-list-init-header))
-
-(defun gm-chats-refresh ()
-  "Fetch and display the conversation list asynchronously."
-  (interactive)
-  (let ((buf (get-buffer "*gm-chats*")))
-    (gm--json-cmd-async
-     "chats list --limit 50"
-     (lambda (chats)
-       (when (buffer-live-p buf)
-         (with-current-buffer buf
-           (setq tabulated-list-entries
-                 (mapcar (lambda (c)
-                           (let* ((id (gethash "conversation_id" c))
-                                  (raw-name (string-trim (or (gethash "name" c) "")))
-                                  (name (if (string-empty-p raw-name) "(Unnamed)" raw-name))
-                                  (unread (if (gethash "unread" c)
-                                              (propertize "●" 'face 'gm-me-face)
-                                            " ")))
-                             (list id (vector unread name))))
-                         chats))
-           (tabulated-list-print t)))))))
 (provide 'gm)
 ;;; gm.el ends here
