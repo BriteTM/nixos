@@ -21,6 +21,7 @@
 (require 'subr-x)
 (require 'time-date)
 (require 'notifications)
+(require 'xml)
 
 (defgroup gm nil
   "Google Messages frontend via gmcli."
@@ -846,10 +847,90 @@ No trailing newline is inserted."
 
 ;;; --- Push-based DB watcher & desktop notifications ---
 
+(defcustom gm-notify t
+  "Whether to show desktop notifications for new messages."
+  :type 'boolean)
+
+(defcustom gm-notify-show-preview t
+  "Include the sender and message text in notifications.
+Turn this off to keep texts (2FA codes, say) off the screen."
+  :type 'boolean)
+
+(defcustom gm-notify-preview-length 120
+  "Maximum characters of message text shown in a notification."
+  :type 'integer)
+
+(defcustom gm-notify-when-viewing nil
+  "If non-nil, notify even when the chat is visible in a focused frame."
+  :type 'boolean)
+
 (defvar gm--watch-proc nil)
 (defvar gm--watch-debounce nil)
+(defvar gm--watch-retry nil)
+(defvar gm--watch-start-ms 0
+  "Epoch ms when `gm-watch-mode' was enabled; older chats never notify.")
 (defvar gm--last-seen (make-hash-table :test 'equal))
+(defvar gm--notif-ids (make-hash-table :test 'equal)
+  "Conversation id -> last notification id, so new messages replace old ones.")
 (defvar gm--watch-initialized nil)
+
+(defun gm--chat-viewed-p (name)
+  "Non-nil if NAME's chat buffer is visible in a frame known to be focused."
+  (let* ((buf (get-buffer (format "*gm-chat: %s*" name)))
+         (win (and buf (get-buffer-window buf t))))
+    (and win
+         (fboundp 'frame-focus-state)
+         (eq (frame-focus-state (window-frame win)) t))))
+
+(defun gm--notify-body (data name)
+  "Build a notification body from `chats show' DATA for the chat called NAME."
+  (let* ((conv (gethash "conversation" data))
+         (pmap (gm--participant-map conv))
+         (incoming (seq-remove
+                    (lambda (m)
+                      (or (gethash "is_from_me" m)
+                          (gm--system-noise-p (or (gethash "body" m) ""))))
+                    (gethash "messages" data)))
+         (m (car (last incoming))))
+    (if (not m)
+        "New message"
+      (let* ((raw (string-trim (or (gethash "body" m) "")))
+             (text (if (string-empty-p raw)
+                       "Sent an attachment"
+                     (replace-regexp-in-string "[ \t\n\r]+" " " raw)))
+             (sender (gm--sender-label m pmap))
+             (text (if (string= (downcase sender) (downcase name))
+                       text
+                     (format "%s: %s" sender text))))
+        (truncate-string-to-width text gm-notify-preview-length nil nil "…")))))
+
+(defun gm--notify-open (id name)
+  "Raise Emacs and open conversation ID called NAME."
+  (select-frame-set-input-focus (selected-frame))
+  (gm-open-chat id name))
+
+(defun gm--notify-send (id name body)
+  "Post a desktop notification for conversation ID with BODY."
+  (puthash id
+           (notifications-notify
+            :title name
+            :body (xml-escape-string body)
+            :app-name "gmcli"
+            :category "im.received"
+            :urgency 'normal
+            :replaces-id (gethash id gm--notif-ids)
+            :actions '("default" "Open")
+            :on-action (lambda (_nid _key) (gm--notify-open id name)))
+           gm--notif-ids))
+
+(defun gm--notify (id name)
+  "Notify about new messages in conversation ID called NAME."
+  (if (not gm-notify-show-preview)
+      (gm--notify-send id name "New message")
+    (gm--json-cmd-async
+     (format "chats show %s --limit 5" (shell-quote-argument id))
+     (lambda (data)
+       (gm--notify-send id name (gm--notify-body data name))))))
 
 (defun gm--check-updates ()
   "Fetch recent chats asynchronously, notify on new unreads, and refresh open buffers."
@@ -863,18 +944,19 @@ No trailing newline is inserted."
                 (ts (or (gethash "last_message_time_ms" c) 0))
                 (unread (gethash "unread" c))
                 (prev (gethash id gm--last-seen)))
-           (when (and gm--watch-initialized (or (null prev) (> ts prev)))
+           ;; A chat we have not seen before (it just entered the top 15)
+           ;; only counts as new if it is newer than when watching began.
+           (when (and gm--watch-initialized
+                      (> ts (or prev gm--watch-start-ms)))
              (setq saw-new t)
-             (when unread
-               (notifications-notify
-                :title (format "Messages: %s" name)
-                :body "New message"
-                :app-name "gmcli"
-                :urgency 'normal))
              (let ((chat-buf (get-buffer (format "*gm-chat: %s*" name))))
                (when (buffer-live-p chat-buf)
                  (with-current-buffer chat-buf
-                   (gm-chat-refresh)))))
+                   (gm-chat-refresh))))
+             (when (and unread gm-notify
+                        (or gm-notify-when-viewing
+                            (not (gm--chat-viewed-p name))))
+               (gm--notify id name)))
            (puthash id ts gm--last-seen)))
        (when (and saw-new (get-buffer "*gm-chats*"))
          (gm-chats-refresh))
@@ -886,6 +968,36 @@ No trailing newline is inserted."
     (when gm--watch-debounce (cancel-timer gm--watch-debounce))
     (setq gm--watch-debounce (run-with-timer 1 nil #'gm--check-updates))))
 
+(defun gm--watch-sentinel (proc _event)
+  "Reconnect the watcher after PROC dies while `gm-watch-mode' is on."
+  (when (and gm-watch-mode
+             (eq proc gm--watch-proc)
+             (not (process-live-p proc)))
+    (setq gm--watch-proc nil)
+    (message "gm: watcher disconnected, retrying in 15s")
+    (setq gm--watch-retry
+          (run-with-timer
+           15 nil
+           (lambda ()
+             (setq gm--watch-retry nil)
+             (when (and gm-watch-mode (not (process-live-p gm--watch-proc)))
+               (gm--watch-start)
+               (gm--check-updates)))))))
+
+(defun gm--watch-start ()
+  "Start the remote inotifywait process."
+  (when (process-live-p gm--watch-proc)
+    (delete-process gm--watch-proc))
+  (setq gm--watch-proc
+        (make-process
+         :name "gm-watch"
+         :buffer nil
+         :command (list "ssh" gm-ssh-host
+                        "inotifywait -m -q -e modify,close_write --format '%f' ~/.local/state/gmcli")
+         :filter #'gm--watch-filter
+         :sentinel #'gm--watch-sentinel
+         :noquery t)))
+
 ;;;###autoload
 (define-minor-mode gm-watch-mode
   "Watch the remote gmcli SQLite store over SSH for instant notifications and auto-refresh."
@@ -893,25 +1005,18 @@ No trailing newline is inserted."
   :lighter " GM"
   (if gm-watch-mode
       (progn
-        (setq gm--watch-initialized nil)
+        (setq gm--watch-initialized nil
+              gm--watch-start-ms (floor (* 1000 (float-time))))
         (clrhash gm--last-seen)
         (gm--check-updates) ; seed initial timestamps
-        (when (process-live-p gm--watch-proc)
-          (delete-process gm--watch-proc))
-        (setq gm--watch-proc
-              (make-process
-               :name "gm-watch"
-               :buffer nil
-               :command (list "ssh" gm-ssh-host
-                              "inotifywait -m -q -e modify,close_write --format '%f' ~/.local/state/gmcli")
-               :filter #'gm--watch-filter
-               :noquery t)))
-    (when gm--watch-debounce
-      (cancel-timer gm--watch-debounce)
-      (setq gm--watch-debounce nil))
+        (gm--watch-start))
+    (dolist (timer (list gm--watch-debounce gm--watch-retry))
+      (when timer (cancel-timer timer)))
+    (setq gm--watch-debounce nil
+          gm--watch-retry nil)
     (when (process-live-p gm--watch-proc)
-      (delete-process gm--watch-proc)
-      (setq gm--watch-proc nil))))
+      (delete-process gm--watch-proc))
+    (setq gm--watch-proc nil)))
 
 (provide 'gm)
 ;;; gm.el ends here
