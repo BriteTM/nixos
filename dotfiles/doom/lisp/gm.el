@@ -104,18 +104,64 @@
   (tabulated-list-init-header))
 
 (defun gm-chats-refresh ()
-  "Fetch and display the conversation list."
+  "Fetch and display the conversation list asynchronously."
   (interactive)
-  (let ((chats (gm--json-cmd "chats list --limit 50")))
-    (setq tabulated-list-entries
-          (mapcar (lambda (c)
-                    (let ((id (gethash "conversation_id" c))
-                          (name (or (gethash "name" c) "(No Name)"))
-                          (unread (if (gethash "unread" c) "*" ""))
-                          (ts (gm--format-time (gethash "last_message_time_ms" c))))
-                      (list id (vector name unread ts))))
-                  chats))
-    (tabulated-list-print t)))
+  (let ((buf (get-buffer "*gm-chats*")))
+    (gm--json-cmd-async
+     "chats list --limit 50"
+     (lambda (chats)
+       (when (buffer-live-p buf)
+         (with-current-buffer buf
+           (setq tabulated-list-entries
+                 (mapcar (lambda (c)
+                           (let ((id (gethash "conversation_id" c))
+                                 (name (or (gethash "name" c) "(No Name)"))
+                                 (unread (if (gethash "unread" c) "*" ""))
+                                 (ts (gm--format-time (gethash "last_message_time_ms" c))))
+                             (list id (vector name unread ts))))
+                         chats))
+           (tabulated-list-print t)))))))
+
+(defun gm-chat-refresh ()
+  "Reload messages for the current conversation buffer asynchronously."
+  (interactive)
+  (unless gm--conv-id (user-error "Not in a GM chat buffer"))
+  (let ((buf (current-buffer))
+        (conv-id gm--conv-id)
+        (conv-name gm--conv-name))
+    (gm--json-cmd-async
+     (format "chats show %s --limit 40" (shell-quote-argument conv-id))
+     (lambda (data)
+       (when (buffer-live-p buf)
+         (with-current-buffer buf
+           (let* ((conv (gethash "conversation" data))
+                  (msgs (gethash "messages" data))
+                  (pmap (gm--participant-map conv))
+                  (inhibit-read-only t))
+             (erase-buffer)
+             (insert (propertize (format "=== %s (ID: %s) ===  [r/i: reply | g: refresh | d: load image]\n\n"
+                                         conv-name conv-id)
+                                 'face 'bold))
+             (dolist (m msgs)
+               (let* ((msg-id (gethash "message_id" m))
+                      (from-me (gethash "is_from_me" m))
+                      (sender-id (gethash "sender_id" m))
+                      (sender (if from-me "Me" (or (cdr (assoc sender-id pmap)) sender-id)))
+                      (ts (gm--format-time (gethash "timestamp_ms" m)))
+                      (body (or (gethash "body" m) ""))
+                      (has-media (or (gethash "media_id" m)
+                                     (gethash "mime_type" m)
+                                     (string-empty-p (string-trim body))))
+                      (start (point)))
+                 (insert (propertize (format "[%s] " ts) 'face 'shadow))
+                 (insert (propertize (format "%s: " sender)
+                                     'face (if from-me 'font-lock-keyword-face 'font-lock-function-name-face)))
+                 (insert body)
+                 (when has-media
+                   (insert (propertize " [media: press 'd' to load]" 'face 'link)))
+                 (insert "\n")
+                 (put-text-property start (point) 'gm-message-id msg-id)))
+             (goto-char (point-max)))))))))
 
 ;;;###autoload
 (defun gm--open-sidebar ()
@@ -188,50 +234,24 @@
                       (or (gethash "name" p) (gethash "formatted_number" p) "Unknown")))
               (json-parse-string raw :object-type 'hash-table :array-type 'list)))))
 
-(defun gm-chat-refresh ()
-  "Reload messages for the current conversation buffer."
-  (interactive)
-  (unless gm--conv-id (user-error "Not in a GM chat buffer"))
-  (let* ((data (gm--json-cmd (format "chats show %s --limit 40" (shell-quote-argument gm--conv-id))))
-         (conv (gethash "conversation" data))
-         (msgs (gethash "messages" data))
-         (pmap (gm--participant-map conv))
-         (inhibit-read-only t))
-    (erase-buffer)
-    (insert (propertize (format "=== %s (ID: %s) ===  [r/i: reply | g: refresh | d: load image]\n\n"
-                                gm--conv-name gm--conv-id)
-                        'face 'bold))
-    (dolist (m msgs)
-      (let* ((msg-id (gethash "message_id" m))
-             (from-me (gethash "is_from_me" m))
-             (sender-id (gethash "sender_id" m))
-             (sender (if from-me "Me" (or (cdr (assoc sender-id pmap)) sender-id)))
-             (ts (gm--format-time (gethash "timestamp_ms" m)))
-             (body (or (gethash "body" m) ""))
-             (has-media (or (gethash "media_id" m)
-                            (gethash "mime_type" m)
-                            (string-empty-p (string-trim body))))
-             (start (point)))
-        (insert (propertize (format "[%s] " ts) 'face 'shadow))
-        (insert (propertize (format "%s: " sender)
-                            'face (if from-me 'font-lock-keyword-face 'font-lock-function-name-face)))
-        (insert body)
-        (when has-media
-          (insert (propertize " [media: press 'd' to load]" 'face 'link)))
-        (insert "\n")
-        (put-text-property start (point) 'gm-message-id msg-id)))
-    (goto-char (point-max))))
-
 (defun gm-chat-send (text)
-  "Send TEXT to the current conversation."
+  "Send TEXT asynchronously to the current conversation."
   (interactive (list (read-string (format "Send to %s: " gm--conv-name))))
   (when (string-empty-p (string-trim text))
     (user-error "Empty message canceled"))
-  (gm--ssh-cmd (format "%s --read-only=false send text --to %s --message %s"
-                       gm-remote-bin
-                       (shell-quote-argument gm--conv-id)
-                       (shell-quote-argument text)))
-  (gm-chat-refresh))
+  (let ((buf (current-buffer))
+        (conv-id gm--conv-id))
+    (message "Sending...")
+    (gm--ssh-cmd-async
+     (format "%s --read-only=false send text --to %s --message %s"
+             gm-remote-bin
+             (shell-quote-argument conv-id)
+             (shell-quote-argument text))
+     (lambda (_out)
+       (message "Sent.")
+       (when (buffer-live-p buf)
+         (with-current-buffer buf
+           (gm-chat-refresh)))))))
 
 (defun gm--ssh-cmd-async (remote-cmd callback)
   "Run REMOTE-CMD asynchronously on `gm-ssh-host', calling CALLBACK with stdout."
@@ -249,63 +269,88 @@
            (if (zerop exit-code)
                (when callback (funcall callback output))
              (message "gmcli failed (%d): %s" exit-code (string-trim output)))))))))
-;;; --- Background polling & desktop notifications ---
+
+(defun gm--json-cmd-async (args callback)
+  "Run gmcli with --json and ARGS asynchronously, passing parsed JSON to CALLBACK."
+  (gm--ssh-cmd-async
+   (format "%s --json %s" gm-remote-bin args)
+   (lambda (out)
+     (let ((data (json-parse-string out
+                                    :object-type 'hash-table
+                                    :array-type 'list
+                                    :null-object nil
+                                    :false-object nil)))
+       (when callback (funcall callback data))))))
+;;; --- Push-based DB watcher & desktop notifications ---
 
 (require 'notifications)
 
-(defcustom gm-poll-interval 15
-  "Seconds between background checks for new messages."
-  :type 'integer)
-
-(defvar gm--poll-timer nil)
+(defvar gm--watch-proc nil)
+(defvar gm--watch-debounce nil)
 (defvar gm--last-seen (make-hash-table :test 'equal))
-(defvar gm--poll-initialized nil)
+(defvar gm--watch-initialized nil)
 
-(defun gm--poll-once ()
-  "Check for new unread messages asynchronously and send notifications."
-  (gm--ssh-cmd-async
-   (format "%s --json chats list --limit 15" gm-remote-bin)
-   (lambda (out)
-     (condition-case nil
-         (let ((chats (json-parse-string out
-                                         :object-type 'hash-table
-                                         :array-type 'list
-                                         :null-object nil
-                                         :false-object nil)))
-           (dolist (c chats)
-             (let* ((id (gethash "conversation_id" c))
-                    (name (or (gethash "name" c) "Unknown"))
-                    (ts (or (gethash "last_message_time_ms" c) 0))
-                    (unread (gethash "unread" c))
-                    (prev (gethash id gm--last-seen)))
-               (when (and gm--poll-initialized unread (or (null prev) (> ts prev)))
-                 (notifications-notify
-                  :title (format "Messages: %s" name)
-                  :body "New message"
-                  :app-name "gmcli"
-                  :urgency 'normal)
-                 (let ((chat-buf (get-buffer (format "*gm-chat: %s*" name))))
-                   (when (buffer-live-p chat-buf)
-                     (with-current-buffer chat-buf
-                       (gm-chat-refresh)))))
-               (puthash id ts gm--last-seen)))
-           (setq gm--poll-initialized t))
-       (error nil)))))
+(defun gm--check-updates ()
+  "Fetch recent chats asynchronously, notify on new unreads, and refresh open buffers."
+  (gm--json-cmd-async
+   "chats list --limit 15"
+   (lambda (chats)
+     (let ((saw-new nil))
+       (dolist (c chats)
+         (let* ((id (gethash "conversation_id" c))
+                (name (or (gethash "name" c) "Unknown"))
+                (ts (or (gethash "last_message_time_ms" c) 0))
+                (unread (gethash "unread" c))
+                (prev (gethash id gm--last-seen)))
+           (when (and gm--watch-initialized (or (null prev) (> ts prev)))
+             (setq saw-new t)
+             (when unread
+               (notifications-notify
+                :title (format "Messages: %s" name)
+                :body "New message"
+                :app-name "gmcli"
+                :urgency 'normal))
+             (let ((chat-buf (get-buffer (format "*gm-chat: %s*" name))))
+               (when (buffer-live-p chat-buf)
+                 (with-current-buffer chat-buf
+                   (gm-chat-refresh)))))
+           (puthash id ts gm--last-seen)))
+       (when (and saw-new (get-buffer "*gm-chats*"))
+         (gm-chats-refresh))
+       (setq gm--watch-initialized t)))))
+
+(defun gm--watch-filter (_proc output)
+  "Handle inotifywait output from Chasm with a 1-second debounce."
+  (when (string-match-p "\\.db" output)
+    (when gm--watch-debounce (cancel-timer gm--watch-debounce))
+    (setq gm--watch-debounce (run-with-timer 1 nil #'gm--check-updates))))
 
 ;;;###autoload
-(define-minor-mode gm-notify-mode
-  "Poll `gmcli' in the background and send desktop notifications for new messages."
+(define-minor-mode gm-watch-mode
+  "Watch Chasm's gmcli SQLite store over SSH for instant notifications and auto-refresh."
   :global t
   :lighter " GM"
-  (if gm-notify-mode
+  (if gm-watch-mode
       (progn
-        (setq gm--poll-initialized nil)
+        (setq gm--watch-initialized nil)
         (clrhash gm--last-seen)
-        (when gm--poll-timer (cancel-timer gm--poll-timer))
-        (setq gm--poll-timer (run-with-timer 1 gm-poll-interval #'gm--poll-once)))
-    (when gm--poll-timer
-      (cancel-timer gm--poll-timer)
-      (setq gm--poll-timer nil))))
+        (gm--check-updates) ; seed initial timestamps
+        (when (process-live-p gm--watch-proc)
+          (delete-process gm--watch-proc))
+        (setq gm--watch-proc
+              (make-process
+               :name "gm-watch"
+               :buffer nil
+               :command (list "ssh" gm-ssh-host
+                              "inotifywait -m -q -e modify,close_write --format '%f' ~/.local/state/gmcli")
+               :filter #'gm--watch-filter
+               :noquery t)))
+    (when gm--watch-debounce
+      (cancel-timer gm--watch-debounce)
+      (setq gm--watch-debounce nil))
+    (when (process-live-p gm--watch-proc)
+      (delete-process gm--watch-proc)
+      (setq gm--watch-proc nil))))
 
 (provide 'gm)
 ;;; gm.el ends here
