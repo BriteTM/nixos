@@ -249,10 +249,6 @@
     (define-key map (kbd "C-c C-k") #'gm-compose-cancel)
     map))
 
-(define-derived-mode gm-compose-mode text-mode "GM-Compose"
-  "Major mode for composing a Google Messages reply."
-  (visual-line-mode 1))
-
 (defun gm-compose-cancel ()
   "Close the compose window without sending."
   (interactive)
@@ -300,7 +296,22 @@
 
 (define-derived-mode gm-chat-mode special-mode "GM-Chat"
   "Major mode for reading and replying to a Google Messages conversation."
+  (display-line-numbers-mode -1)
   (visual-line-mode 1))
+
+(define-derived-mode gm-compose-mode text-mode "GM-Compose"
+  "Major mode for composing a Google Messages reply."
+  (display-line-numbers-mode -1)
+  (visual-line-mode 1))
+
+(add-hook 'gm-compose-mode-hook
+          (lambda ()
+            (when (boundp 'evil-insert-state-local-map)
+              (define-key evil-insert-state-local-map (kbd "RET") #'gm-compose-send)
+              (define-key evil-insert-state-local-map (kbd "<return>") #'gm-compose-send))
+            (when (boundp 'evil-normal-state-local-map)
+              (define-key evil-normal-state-local-map (kbd "RET") #'gm-compose-send)
+              (define-key evil-normal-state-local-map (kbd "<return>") #'gm-compose-send))))
 
 (defun gm--participant-map (conv)
   "Build an alist of (id . name) from CONV's participants_json."
@@ -321,15 +332,16 @@
          (conv-name gm--conv-name)
          (comp-buf (get-buffer-create (format "*gm-compose: %s*" conv-name)))
          (win (or (get-buffer-window comp-buf)
-                  (split-window (selected-window) -6 'below))))
+                  (split-window (selected-window) -5 'below))))
     (select-window win)
-    (set-window-buffer win comp-buf)
+    (switch-to-buffer comp-buf)
     (set-window-dedicated-p win t)
-    (unless (derived-mode-p 'gm-compose-mode)
-      (gm-compose-mode))
+    (gm-compose-mode)
     (setq gm--target-chat-buf chat-buf
           gm--target-conv-id conv-id
           gm--target-conv-name conv-name)
+    (when (fboundp 'evil-insert-state)
+      (evil-insert-state))
     (goto-char (point-max))
     (message "Type message, RET to send, S-RET for newline, C-c C-k to cancel")))
 
