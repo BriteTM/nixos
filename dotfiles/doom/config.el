@@ -2,7 +2,7 @@
 
 ;; Theme & Font
 (setq doom-font (font-spec :family "JetBrainsMono Nerd Font" :size 32 :weight 'semi-light)
-      doom-theme 'gruber-darker)
+      doom-theme 'doom-shades-of-purple)
 
 (custom-set-faces!
   '(flymake-error   :underline (:style line :color "#f43841"))
@@ -87,7 +87,7 @@
 
 (map! :after rustic
       :map rustic-mode-map
-      :n "K" #'my/rust-local-doc-at-point)
+      :n "K" #'my/rust-doc-at-point)
 
 ;; Local Modules
 (load! "lisp/themes")
@@ -107,3 +107,12 @@
   (when (file-directory-p pio-riscv-bin)
     (add-to-list 'exec-path pio-riscv-bin)
     (setenv "PATH" (concat pio-riscv-bin ":" (getenv "PATH")))))
+
+(defun my/set-buffer-font-scale (scale)
+  "Scale default face in the current buffer by SCALE (e.g., 0.85 for smaller)."
+  (setq-local face-remapping-alist
+              (cons `(default :height ,scale)
+                    (assq-delete-all 'default face-remapping-alist))))
+
+(add-hook 'dape-repl-mode-hook (lambda () (my/set-buffer-font-scale 0.85)))
+(add-hook 'dape-info-parent-mode-hook (lambda () (my/set-buffer-font-scale 0.85)))
