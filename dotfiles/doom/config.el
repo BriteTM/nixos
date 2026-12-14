@@ -18,6 +18,7 @@
       compilation-scroll-output 'first-error)
 
 (add-to-list 'trusted-content "~/chasm/")
+(add-to-list 'trusted-content "~/Projects/")
 
 ;; Keybinds
 (map! [remap +vc-gutter/previous-hunk] #'previous-error
@@ -70,7 +71,9 @@
             (flymake-clippy-setup)
             (flymake-mode 1)))
 
+
 ;; On-demand Eglot & Docs
+(setq project-vc-extra-root-markers '("Cargo.toml"))
 (after! eglot
   (setq eglot-extend-to-xref t
         eglot-code-action-indications nil)
@@ -130,22 +133,24 @@ Only remaps `default' so `header-line' and `mode-line' don't double-shrink."
   (add-hook hook (lambda () (my/set-exact-font-height 160))))
 
 (after! dape
-  ;; Keep only 2 stacked sidebar groups instead of 3 so panes have room to breathe
-  (setq dape-buffer-window-arrangement 'left
-        dape-info-buffer-window-groups
-        '((dape-info-scope-mode dape-info-watch-mode)
-          (dape-info-stack-mode dape-info-breakpoints-mode dape-info-threads-mode)))
+  ;; Collapse all info panels into ONE tabbed window
+  (setq dape-info-buffer-window-groups
+        '((dape-info-watch-mode
+           dape-info-scope-mode
+           dape-info-stack-mode
+           dape-info-breakpoints-mode
+           dape-info-threads-mode)))
 
+  ;; Single full-width tabbed drawer on the bottom
   (add-to-list 'display-buffer-alist
                '("\\*dape-info.*\\*"
                  (display-buffer-in-side-window)
-                 (side . left)
-                 (window-width . 0.28)))
+                 (side . bottom)
+                 (slot . 0)
+                 (window-height . 0.30)))
+
+  ;; Keep *dape-repl* hidden in the background instead of popping a split
   (add-to-list 'display-buffer-alist
                '("\\*dape-repl\\*"
-                 (display-buffer-in-side-window)
-                 (side . bottom)
-                 (window-height . 0.22))))
-
-(add-to-list 'trusted-content "~/chasm/")
-(add-to-list 'trusted-content "~/Projects/")
+                 (display-buffer-no-window)
+                 (allow-no-window . t))))

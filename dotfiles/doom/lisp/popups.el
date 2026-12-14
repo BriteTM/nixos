@@ -53,61 +53,6 @@
                   (remove-hook 'pre-command-hook hide-fn t))))
         (add-hook 'pre-command-hook hide-fn nil t)))))
 
-;;; lisp/popups.el -*- lexical-binding: t; -*-
-
-;; Pinout side-window toggle
-(defvar my/popup-image-path "~/Documents/pinout.png"
-  "Documentation Image")
-
-(defun my/toggle-image-popup ()
-  "Toggle a corner/side window displaying `my/popup-image-path'."
-  (interactive)
-  (let* ((buf (find-file-noselect my/popup-image-path))
-         (win (get-buffer-window buf)))
-    (if win
-        (delete-window win)
-      (with-current-buffer buf
-        (setq-local image-auto-resize 'fit-window))
-      (display-buffer-in-side-window
-       buf
-       '((side . right)
-         (slot . 1)
-         (window-width . 0.35)
-         (window-parameters . ((no-other-window . t)
-                               (no-delete-other-windows . t))))))))
-
-;; Prevent flymake-popon-mode from ever auto-enabling
-(advice-add #'flymake-popon-mode :override #'ignore)
-
-(after! flymake-popon
-  (when (locate-library "posframe")
-    (setq flymake-popon-method 'posframe
-          flymake-popon-posframe-border-width 2
-          flymake-popon-posframe-extra-arguments
-          '(:border-width 2
-            :border-color "#45ae79"
-            :background-color "#112e20"
-            :left-fringe 8
-            :right-fringe 8))))
-
-(defun my/show-flymake-error ()
-  "Show Flymake diagnostics for the current line in a floating popup."
-  (interactive)
-  (require 'flymake-popon)
-  (let ((diags (flymake-diagnostics (line-beginning-position) (line-end-position))))
-    (if (not diags)
-        (message "No diagnostics on this line")
-      (save-excursion
-        (goto-char (flymake-diagnostic-beg (car diags)))
-        (flymake-popon--show))
-      (let (hide-fn)
-        (setq hide-fn
-              (lambda ()
-                (unless (eq this-command #'my/show-flymake-error)
-                  (flymake-popon--hide)
-                  (remove-hook 'pre-command-hook hide-fn t))))
-        (add-hook 'pre-command-hook hide-fn nil t)))))
-
 (defun my/rust-local-doc-at-point ()
   "Show local `cargo doc' HTML for the symbol at point in a floating posframe."
   (interactive)
@@ -149,7 +94,18 @@
         (let (hide-fn)
           (setq hide-fn
                 (lambda ()
-                  (unless (eq this-command #'my/rust-local-doc-at-point)
+                  ;; K goes through `my/rust-doc-at-point'; keep the popup when
+                  ;; it is pressed again so the display just refreshes.
+                  (unless (memq this-command '(my/rust-doc-at-point
+                                               my/rust-local-doc-at-point))
                     (posframe-hide buf)
                     (remove-hook 'pre-command-hook hide-fn t))))
           (add-hook 'pre-command-hook hide-fn nil t))))))
+
+(defun my/rust-doc-at-point ()
+  "Hover docs from rust-analyzer when Eglot is connected, else local cargo docs."
+  (interactive)
+  (let ((server (and (fboundp 'eglot-current-server) (eglot-current-server))))
+    (if (and server (jsonrpc-running-p server))
+        (eldoc-box-help-at-point)
+      (my/rust-local-doc-at-point))))
