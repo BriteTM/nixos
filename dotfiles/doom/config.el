@@ -108,11 +108,13 @@
     (add-to-list 'exec-path pio-riscv-bin)
     (setenv "PATH" (concat pio-riscv-bin ":" (getenv "PATH")))))
 
-(defun my/set-buffer-font-scale (scale)
-  "Scale default face in the current buffer by SCALE (e.g., 0.85 for smaller)."
+(defun my/set-exact-font-height (height)
+  "Set buffer default face to HEIGHT (in 1/10 pt, e.g., 140 = 14pt, 200 = 20pt)."
   (setq-local face-remapping-alist
-              (cons `(default :height ,scale)
-                    (assq-delete-all 'default face-remapping-alist))))
+              (list `(default :height ,height))))
 
-(add-hook 'dape-repl-mode-hook (lambda () (my/set-buffer-font-scale 0.85)))
-(add-hook 'dape-info-parent-mode-hook (lambda () (my/set-buffer-font-scale 0.85)))
+(dolist (hook '(dape-repl-mode-hook
+                dape-info-parent-mode-hook
+                gm-chats-mode-hook
+                gm-compose-mode-hook))
+  (add-hook hook (lambda () (my/set-exact-font-height 140))))
