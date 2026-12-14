@@ -89,8 +89,8 @@
                 '(:rust-analyzer (:check (:allTargets :json-false)))))
 
 (after! eldoc-box
-  (set-face-attribute 'eldoc-box-body nil :background "#112e20" :foreground "#baebd2")
-  (set-face-attribute 'eldoc-box-border nil :background "#45ae79"))
+  (set-face-attribute 'eldoc-box-body nil :background "#1d172e" :foreground "#e4dcf5")
+  (set-face-attribute 'eldoc-box-border nil :background "#a970ff"))
 
 (map! :after cc-mode
       :map (c-mode-map c++-mode-map)

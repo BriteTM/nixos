@@ -98,7 +98,9 @@
     # Apps
     inputs.luciole.packages.${pkgs.stdenv.hostPlatform.system}.default
     luakit
+    mgba
     discord
+    flashgbx
     localsend
     prismlauncher
     neovim
