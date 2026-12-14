@@ -145,32 +145,44 @@
 
 (defun gm--ssh-cmd-async (remote-cmd callback)
   "Run REMOTE-CMD asynchronously on `gm-ssh-host', calling CALLBACK with stdout."
-  (let ((out-buf (generate-new-buffer " *gm-ssh-out*")))
+  (let ((out-buf (generate-new-buffer " *gm-ssh-out*"))
+        (err-buf (generate-new-buffer " *gm-ssh-err*")))
     (make-process
      :name "gm-ssh"
      :buffer out-buf
-     :command (list "ssh" gm-ssh-host remote-cmd)
+     :stderr err-buf
+     :command (list "ssh" "-o" "LogLevel=ERROR" gm-ssh-host remote-cmd)
      :sentinel
      (lambda (proc _event)
        (when (memq (process-status proc) '(exit signal))
          (let ((exit-code (process-exit-status proc))
-               (output (with-current-buffer out-buf (buffer-string))))
+               (output (with-current-buffer out-buf (buffer-string)))
+               (errput (with-current-buffer err-buf (buffer-string))))
            (kill-buffer out-buf)
+           (kill-buffer err-buf)
            (if (zerop exit-code)
                (when callback (funcall callback output))
-             (message "gmcli failed (%d): %s" exit-code (string-trim output)))))))))
+			    (message "gmcli failed (%d): %s" exit-code (string-trim (concat errput output))))))))))
 
 (defun gm--json-cmd-async (args callback)
   "Run gmcli with --json and ARGS asynchronously, passing parsed JSON to CALLBACK."
   (gm--ssh-cmd-async
    (format "%s --json %s" gm-remote-bin args)
    (lambda (out)
-     (let ((data (json-parse-string out
-                                    :object-type 'hash-table
-                                    :array-type 'list
-                                    :null-object nil
-                                    :false-object nil)))
-       (when callback (funcall callback data))))))
+     (let ((trimmed (string-trim out)))
+       (if (string-empty-p trimmed)
+           (message "gmcli returned empty output for: %s" args)
+         (condition-case err
+             (let ((data (json-parse-string trimmed
+                                            :object-type 'hash-table
+                                            :array-type 'list
+                                            :null-object nil
+                                            :false-object nil)))
+               (when callback (funcall callback data)))
+           (json-parse-error
+            (message "gmcli JSON parse error (%s): %s"
+                     (error-message-string err)
+                     (truncate-string-to-width trimmed 120)))))))))
 
 (defun gm--ssh-cmd (remote-cmd)
   "Run REMOTE-CMD on `gm-ssh-host' and return stdout as a string."

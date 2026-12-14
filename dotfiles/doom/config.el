@@ -107,8 +107,11 @@
 
 (add-hook 'after-init-hook
           (lambda ()
-            (when (require 'gm nil t)
-              (gm-watch-mode 1))))
+            (run-with-idle-timer
+             3 nil
+             (lambda ()
+               (when (require 'gm nil t)
+                 (gm-watch-mode 1))))))
 
 ;; Expose PlatformIO RISC-V toolchain to Eglot / clangd
 (let ((pio-riscv-bin (expand-file-name "~/.platformio/packages/toolchain-riscv32-esp/bin")))
@@ -117,13 +120,22 @@
     (setenv "PATH" (concat pio-riscv-bin ":" (getenv "PATH")))))
 
 (defun my/set-exact-font-height (height)
-  "Scale this buffer's text to HEIGHT (1/10 pt) relative to the global font size.
-The remap is relative, so `text-scale-adjust' (C-=, C--) still stacks on top."
-  (face-remap-add-relative
-   'default :height
-   (/ height (float (face-attribute 'default :height (selected-frame))))))
+  "Scale this buffer's text to HEIGHT (1/10 pt) relative to the global font.
+Only remaps `default' so `header-line' and `mode-line' don't double-shrink."
+  (let ((scale (/ height (float (face-attribute 'default :height (selected-frame))))))
+    (face-remap-add-relative 'default :height scale)))
+
+(dolist (hook '(dape-info-parent-mode-hook
+                dape-repl-mode-hook))
+  (add-hook hook (lambda () (my/set-exact-font-height 160))))
 
 (after! dape
+  ;; Keep only 2 stacked sidebar groups instead of 3 so panes have room to breathe
+  (setq dape-buffer-window-arrangement 'left
+        dape-info-buffer-window-groups
+        '((dape-info-scope-mode dape-info-watch-mode)
+          (dape-info-stack-mode dape-info-breakpoints-mode dape-info-threads-mode)))
+
   (add-to-list 'display-buffer-alist
                '("\\*dape-info.*\\*"
                  (display-buffer-in-side-window)
@@ -133,4 +145,7 @@ The remap is relative, so `text-scale-adjust' (C-=, C--) still stacks on top."
                '("\\*dape-repl\\*"
                  (display-buffer-in-side-window)
                  (side . bottom)
-                 (window-height . 0.20))))
+                 (window-height . 0.22))))
+
+(add-to-list 'trusted-content "~/chasm/")
+(add-to-list 'trusted-content "~/Projects/")

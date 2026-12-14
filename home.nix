@@ -25,7 +25,7 @@
   ];
   home.shellAliases = {
     vim = "nvim";
-    nrs = "sudo nixos-rebuild switch --flake";
+    nrs = "sudo nixos-rebuild switch --flake ~/nixos-config#laptop";
   };
 
   programs.ssh = {
