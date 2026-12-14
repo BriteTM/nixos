@@ -2,7 +2,7 @@
 
 ;; Theme & Font
 (setq doom-font (font-spec :family "JetBrainsMono Nerd Font" :size 32 :weight 'semi-light)
-      doom-theme 'doom-shades-of-purple)
+      doom-theme 'doom-purple-nebula)
 
 (custom-set-faces!
   '(flymake-error   :underline (:style line :color "#f43841"))
