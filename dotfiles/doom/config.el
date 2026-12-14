@@ -109,12 +109,8 @@
     (setenv "PATH" (concat pio-riscv-bin ":" (getenv "PATH")))))
 
 (defun my/set-exact-font-height (height)
-  "Set buffer default face to HEIGHT (in 1/10 pt, e.g., 140 = 14pt, 200 = 20pt)."
-  (setq-local face-remapping-alist
-              (list `(default :height ,height))))
-
-(dolist (hook '(dape-repl-mode-hook
-                dape-info-parent-mode-hook
-                gm-chats-mode-hook
-                gm-compose-mode-hook))
-  (add-hook hook (lambda () (my/set-exact-font-height 140))))
+  "Scale this buffer's text to HEIGHT (1/10 pt) relative to the global font size.
+The remap is relative, so `text-scale-adjust' (C-=, C--) still stacks on top."
+  (face-remap-add-relative
+   'default :height
+   (/ height (float (face-attribute 'default :height (selected-frame))))))
