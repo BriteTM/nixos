@@ -97,6 +97,11 @@
 
 (require 'gm)
 
+(add-hook 'after-init-hook
+          (lambda ()
+            (when (require 'gm nil t)
+              (gm-watch-mode 1))))
+
 ;; Expose PlatformIO RISC-V toolchain to Eglot / clangd
 (let ((pio-riscv-bin (expand-file-name "~/.platformio/packages/toolchain-riscv32-esp/bin")))
   (when (file-directory-p pio-riscv-bin)
