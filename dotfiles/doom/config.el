@@ -31,6 +31,14 @@
 (map! :leader
       :desc "Google Messages" "o m" #'gm-chats)
 
+(defun my/find-file-in-nixos-doom ()
+  "Find a file in the editable NixOS Doom config directory."
+  (interactive)
+  (doom-project-find-file "~/nixos-config/dotfiles/doom/"))
+
+(map! :leader
+      :desc "Find file in NixOS Doom config" "f p" #'my/find-file-in-nixos-doom)
+
 (after! gm
   (map! :map gm-chats-mode-map
         :n "RET" #'gm-open-chat-at-point
@@ -114,3 +122,15 @@ The remap is relative, so `text-scale-adjust' (C-=, C--) still stacks on top."
   (face-remap-add-relative
    'default :height
    (/ height (float (face-attribute 'default :height (selected-frame))))))
+
+(after! dape
+  (add-to-list 'display-buffer-alist
+               '("\\*dape-info.*\\*"
+                 (display-buffer-in-side-window)
+                 (side . left)
+                 (window-width . 0.28)))
+  (add-to-list 'display-buffer-alist
+               '("\\*dape-repl\\*"
+                 (display-buffer-in-side-window)
+                 (side . bottom)
+                 (window-height . 0.20))))
