@@ -154,3 +154,32 @@ Only remaps `default' so `header-line' and `mode-line' don't double-shrink."
                '("\\*dape-repl\\*"
                  (display-buffer-no-window)
                  (allow-no-window . t))))
+
+(add-hook 'which-key-init-buffer-hook
+          (lambda () (my/set-exact-font-height 200)))
+
+(after! which-key
+  (setq which-key-max-description-length 35)
+  (dolist (pair '(("evil-mc-make-all-cursors"           . "match all")
+                  ("evil-mc-undo-all-cursors"           . "clear all")
+                  ("evil-mc-make-and-goto-next-match"   . "match next")
+                  ("evil-mc-make-and-goto-prev-match"   . "match prev")
+                  ("evil-mc-skip-and-goto-next-match"   . "skip next match")
+                  ("evil-mc-skip-and-goto-prev-match"   . "skip prev match")
+                  ("evil-mc-make-cursor-move-next-line" . "cursor down")
+                  ("evil-mc-make-cursor-move-prev-line" . "cursor up")
+                  ("evil-mc-make-and-goto-next-cursor"  . "goto next cursor")
+                  ("evil-mc-make-and-goto-prev-cursor"  . "goto prev cursor")
+                  ("evil-mc-skip-and-goto-next-cursor"  . "skip next cursor")
+                  ("evil-mc-skip-and-goto-prev-cursor"  . "skip prev cursor")
+                  ("evil-mc-make-and-goto-first-cursor" . "goto first cursor")
+                  ("evil-mc-make-and-goto-last-cursor"  . "goto last cursor")
+                  ("evil-mc-pause-cursors"              . "pause cursors")
+                  ("evil-mc-resume-cursors"             . "resume cursors")
+                  ("evil-mc-make-cursor-here"           . "cursor here")))
+    (add-to-list 'which-key-replacement-alist
+                 `((nil . ,(concat "\\`" (car pair) "\\'"))
+                   . (nil . ,(cdr pair)))))
+  ;; Fallback: strip "evil-mc-" from any other evil-mc command
+  (add-to-list 'which-key-replacement-alist
+               '((nil . "\\`evil-mc-\\(.*\\)") . (nil . "\\1"))))
