@@ -24,8 +24,10 @@
       scroll-conservatively 101
       evil-escape-key-sequence "jk"
       evil-escape-delay 0.25
-      compilation-scroll-output 'first-error
-      project-vc-extra-root-markers '("Cargo.toml"))
+      compilation-scroll-output 'first-error)
+
+(after! projectile
+  (add-to-list 'projectile-project-root-files-bottom-up "Cargo.toml"))
 
 (add-to-list 'trusted-content "~/chasm/")
 (add-to-list 'trusted-content "~/Projects/")
