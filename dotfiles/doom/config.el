@@ -1,56 +1,77 @@
 ;;; $DOOMDIR/config.el -*- lexical-binding: t; -*-
 
-;; Theme & Font
+;;; --- Theme, Font & UI ---
+
 (setq doom-font (font-spec :family "JetBrainsMono Nerd Font" :size 32 :weight 'semi-light)
-      doom-theme 'doom-purple-nebula)
+      doom-theme 'doom-rayquaza)
 
 (custom-set-faces!
   '(flymake-error   :underline (:style line :color "#f43841"))
   '(flymake-warning :underline (:style line :color "#ffdd33"))
   '(flymake-note    :underline (:style line :color "#95a99f")))
 
-;; Core Editing
+(after! eldoc-box
+  (set-face-attribute 'eldoc-box-body nil :background "#1d172e" :foreground "#e4dcf5")
+  (set-face-attribute 'eldoc-box-border nil :background "#a970ff"))
+
+(after! rainbow-mode
+  (setq rainbow-html-colors t))
+
+;;; --- Core Editing & Environment ---
+
 (setq display-line-numbers-type 'relative
       scroll-margin 10
       scroll-conservatively 101
       evil-escape-key-sequence "jk"
       evil-escape-delay 0.25
-      compilation-scroll-output 'first-error)
+      compilation-scroll-output 'first-error
+      project-vc-extra-root-markers '("Cargo.toml"))
 
 (add-to-list 'trusted-content "~/chasm/")
 (add-to-list 'trusted-content "~/Projects/")
 
-;; Keybinds
-(map! [remap +vc-gutter/previous-hunk] #'previous-error
-      [remap +vc-gutter/next-hunk]     #'next-error
-      :leader
-      :desc "Save File"            "w"   (cmd! (save-buffer) (message "File Saved"))
-      :desc "<leader>e from oil"   "e"   #'dired-jump
-      :desc "Cycle theme"          "t t" #'my/cycle-theme
-      :desc "Toggle Pinout"        "t p" #'my/toggle-image-popup
-      :desc "Show line diagnostic" "c d" #'my/show-flymake-error)
-(map! :leader
-      :desc "Google Messages" "o m" #'gm-chats)
+;; Expose PlatformIO RISC-V toolchain to Eglot / clangd
+(let ((pio-riscv-bin (expand-file-name "~/.platformio/packages/toolchain-riscv32-esp/bin")))
+  (when (file-directory-p pio-riscv-bin)
+    (add-to-list 'exec-path pio-riscv-bin)
+    (setenv "PATH" (concat pio-riscv-bin ":" (getenv "PATH")))))
+
+;;; --- Helpers ---
 
 (defun my/find-file-in-nixos-doom ()
   "Find a file in the editable NixOS Doom config directory."
   (interactive)
   (doom-project-find-file "~/nixos-config/dotfiles/doom/"))
 
-(map! :leader
-      :desc "Find file in NixOS Doom config" "f p" #'my/find-file-in-nixos-doom)
+(defun my/set-exact-font-height (height)
+  "Scale this buffer's text to HEIGHT (1/10 pt) relative to the global font.
+Only remaps `default' so `header-line' and `mode-line' don't double-shrink."
+  (let ((scale (/ height (float (face-attribute 'default :height (selected-frame))))))
+    (face-remap-add-relative 'default :height scale)))
 
-(after! gm
-  (map! :map gm-chats-mode-map
-        :n "RET" #'gm-open-chat-at-point
-        :n "gr"  #'gm-chats-refresh)
-  (map! :map gm-chat-mode-map
-        :n "gr" #'gm-chat-refresh
-        :n "r"  #'gm-chat-send
-        :n "i"  #'gm-chat-send
-        :n "d"  #'gm-insert-media-at-point))
+;;; --- Keybinds ---
 
-;; Completion & Diagnostics
+(map! [remap +vc-gutter/previous-hunk] #'previous-error
+      [remap +vc-gutter/next-hunk]     #'next-error
+      :leader
+      :desc "Save File"                      "w"   (cmd! (save-buffer) (message "File Saved"))
+      :desc "<leader>e from oil"             "e"   #'dired-jump
+      :desc "Find file in NixOS Doom config" "f p" #'my/find-file-in-nixos-doom
+      :desc "Google Messages"                "o m" #'gm-chats
+      :desc "Cycle theme"                    "t t" #'my/cycle-theme
+      :desc "Toggle Pinout"                  "t p" #'my/toggle-image-popup
+      :desc "Show line diagnostic"           "c d" #'my/show-flymake-error)
+
+(map! :after cc-mode
+      :map (c-mode-map c++-mode-map)
+      :n "K" #'eldoc-box-help-at-point)
+
+(map! :after rustic
+      :map rustic-mode-map
+      :n "K" #'my/rust-doc-at-point)
+
+;;; --- Completion & Linting ---
+
 (after! corfu
   (setq corfu-preselect 'first
         corfu-count 8
@@ -62,18 +83,14 @@
         :i "C-n" #'corfu-next
         :i "C-p" #'corfu-previous))
 
-(after! rainbow-mode
-  (setq rainbow-html-colors t))
-
 (add-hook 'rustic-mode-hook
           (lambda ()
             (require 'flymake-clippy)
             (flymake-clippy-setup)
             (flymake-mode 1)))
 
+;;; --- Eglot (LSP) ---
 
-;; On-demand Eglot & Docs
-(setq project-vc-extra-root-markers '("Cargo.toml"))
 (after! eglot
   (setq eglot-extend-to-xref t
         eglot-code-action-indications nil)
@@ -86,47 +103,12 @@
                     "--header-insertion=never"
                     "--query-driver=**")))
   (setq-default eglot-workspace-configuration
-                '(:rust-analyzer (:check (:allTargets :json-false)))))
+                '(:rust-analyzer
+                  (:check (:allTargets :json-false)
+                   :lru (:capacity 64)
+                   :cachePriming (:enable :json-false)))))
 
-(after! eldoc-box
-  (set-face-attribute 'eldoc-box-body nil :background "#1d172e" :foreground "#e4dcf5")
-  (set-face-attribute 'eldoc-box-border nil :background "#a970ff"))
-
-(map! :after cc-mode
-      :map (c-mode-map c++-mode-map)
-      :n "K" #'eldoc-box-help-at-point)
-
-(map! :after rustic
-      :map rustic-mode-map
-      :n "K" #'my/rust-doc-at-point)
-
-;; Local Modules
-(load! "lisp/themes")
-(load! "lisp/popups")
-(load! "lisp/dape-probe-rs")
-(load! "lisp/gm")
-
-(require 'gm)
-
-(add-hook 'after-init-hook
-          (lambda ()
-            (run-with-idle-timer
-             3 nil
-             (lambda ()
-               (when (require 'gm nil t)
-                 (gm-watch-mode 1))))))
-
-;; Expose PlatformIO RISC-V toolchain to Eglot / clangd
-(let ((pio-riscv-bin (expand-file-name "~/.platformio/packages/toolchain-riscv32-esp/bin")))
-  (when (file-directory-p pio-riscv-bin)
-    (add-to-list 'exec-path pio-riscv-bin)
-    (setenv "PATH" (concat pio-riscv-bin ":" (getenv "PATH")))))
-
-(defun my/set-exact-font-height (height)
-  "Scale this buffer's text to HEIGHT (1/10 pt) relative to the global font.
-Only remaps `default' so `header-line' and `mode-line' don't double-shrink."
-  (let ((scale (/ height (float (face-attribute 'default :height (selected-frame))))))
-    (face-remap-add-relative 'default :height scale)))
+;;; --- Dape (Debugger) ---
 
 (dolist (hook '(dape-info-parent-mode-hook
                 dape-repl-mode-hook))
@@ -154,6 +136,8 @@ Only remaps `default' so `header-line' and `mode-line' don't double-shrink."
                '("\\*dape-repl\\*"
                  (display-buffer-no-window)
                  (allow-no-window . t))))
+
+;;; --- Which-Key ---
 
 (add-hook 'which-key-init-buffer-hook
           (lambda () (my/set-exact-font-height 200)))
@@ -183,3 +167,18 @@ Only remaps `default' so `header-line' and `mode-line' don't double-shrink."
   ;; Fallback: strip "evil-mc-" from any other evil-mc command
   (add-to-list 'which-key-replacement-alist
                '((nil . "\\`evil-mc-\\(.*\\)") . (nil . "\\1"))))
+
+;;; --- Local Modules ---
+
+(load! "lisp/themes")
+(load! "lisp/popups")
+(load! "lisp/dape-probe-rs")
+(load! "lisp/gm")
+
+(add-hook 'after-init-hook
+          (lambda ()
+            (run-with-idle-timer
+             3 nil
+             (lambda ()
+               (when (fboundp 'gm-watch-mode)
+                 (gm-watch-mode 1))))))
