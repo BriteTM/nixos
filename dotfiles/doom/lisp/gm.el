@@ -144,25 +144,38 @@
 ;;; --- Remote execution helpers ---
 
 (defun gm--ssh-cmd-async (remote-cmd callback)
-  "Run REMOTE-CMD asynchronously on `gm-ssh-host', calling CALLBACK with stdout."
-  (let ((out-buf (generate-new-buffer " *gm-ssh-out*"))
-        (err-buf (generate-new-buffer " *gm-ssh-err*")))
+  "Run REMOTE-CMD asynchronously on `gm-ssh-host', calling CALLBACK with stdout.
+Stderr is captured separately so ssh warnings cannot corrupt the JSON."
+  (let* ((out-buf (generate-new-buffer " *gm-ssh-out*"))
+         (err-buf (generate-new-buffer " *gm-ssh-err*"))
+         ;; Own the stderr pipe and mark it noquery.  With a plain :stderr
+         ;; buffer Emacs makes a hidden pipe process that may still be alive
+         ;; when the sentinel kills its buffer, which pops up a blocking
+         ;; "has a running process; kill it?" prompt inside the sentinel.
+         (err-proc (make-pipe-process :name "gm-ssh-stderr"
+                                      :buffer err-buf
+                                      :noquery t)))
     (make-process
      :name "gm-ssh"
      :buffer out-buf
-     :stderr err-buf
+     :stderr err-proc
+     :noquery t
      :command (list "ssh" "-o" "LogLevel=ERROR" gm-ssh-host remote-cmd)
      :sentinel
      (lambda (proc _event)
        (when (memq (process-status proc) '(exit signal))
-         (let ((exit-code (process-exit-status proc))
-               (output (with-current-buffer out-buf (buffer-string)))
-               (errput (with-current-buffer err-buf (buffer-string))))
-           (kill-buffer out-buf)
-           (kill-buffer err-buf)
-           (if (zerop exit-code)
-               (when callback (funcall callback output))
-			    (message "gmcli failed (%d): %s" exit-code (string-trim (concat errput output))))))))))
+         (let ((exit-code (process-exit-status proc)))
+           (when (and (not (zerop exit-code)) (process-live-p err-proc))
+             (accept-process-output err-proc 0.05)) ; flush pending stderr
+           (let ((output (with-current-buffer out-buf (buffer-string)))
+                 (errput (with-current-buffer err-buf (buffer-string))))
+             (when (process-live-p err-proc) (delete-process err-proc))
+             (kill-buffer out-buf)
+             (kill-buffer err-buf)
+             (if (zerop exit-code)
+                 (when callback (funcall callback output))
+               (message "gmcli failed (%d): %s" exit-code
+                        (string-trim (concat errput output)))))))))))
 
 (defun gm--json-cmd-async (args callback)
   "Run gmcli with --json and ARGS asynchronously, passing parsed JSON to CALLBACK."
