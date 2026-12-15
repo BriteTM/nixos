@@ -87,8 +87,9 @@ Only remaps `default' so `header-line' and `mode-line' don't double-shrink."
 
 (add-hook 'rustic-mode-hook
           (lambda ()
-            (require 'flymake-clippy)
-            (flymake-clippy-setup)
+            (unless (my/ra--remote-p)
+              (require 'flymake-clippy)
+              (flymake-clippy-setup))
             (flymake-mode 1)))
 
 ;;; --- Eglot (LSP) ---
@@ -176,6 +177,9 @@ Only remaps `default' so `header-line' and `mode-line' don't double-shrink."
 (load! "lisp/popups")
 (load! "lisp/dape-probe-rs")
 (load! "lisp/gm")
+
+(setq my/rust-analyzer-remote-host "chasm")
+(load! "lisp/lsp-remote")
 
 (add-hook 'after-init-hook
           (lambda ()

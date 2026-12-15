@@ -44,6 +44,15 @@
   '';
   services.udev.packages = [ pkgs.probe-rs-tools ];
 
+systemd.user.services.mutagen-daemon = {
+  description = "Mutagen daemon";
+  wantedBy = [ "default.target" ];
+  path = [ pkgs.openssh ];
+  serviceConfig = {
+    ExecStart = "${pkgs.mutagen}/bin/mutagen daemon run";
+    Restart = "on-failure";
+  };
+};
   # Hyprland & tools
   programs.hyprland.enable = true;
   programs.gamemode.enable = true;
@@ -63,6 +72,7 @@
     btop
     waybar
     rofi
+    mutagen
     libqalculate
     awww
     swaynotificationcenter
