@@ -25,8 +25,12 @@
   ];
   home.shellAliases = {
     vim = "nvim";
-    nrs = "sudo nixos-rebuild switch --flake ~/nixos-config#laptop";
+    nrs = "sudo nixos-rebuild switch";
   };
+
+  home.sessionVariables = {
+  XDG_DATA_DIRS = "$HOME/.local/share/flatpak/exports/share:/var/lib/flatpak/exports/share:$XDG_DATA_DIRS";
+};
 
   programs.ssh = {
   enable = true;

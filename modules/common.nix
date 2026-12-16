@@ -65,6 +65,8 @@ systemd.user.services.mutagen-daemon = {
   security.pam.services.hyprlock = {};
   programs.direnv.enable = true;
   programs.direnv.nix-direnv.enable = true;
+  services.flatpak.enable = true;
+  xdg.portal.enable = true;
 
   environment.systemPackages = with pkgs; [
     # System utils
@@ -89,6 +91,7 @@ systemd.user.services.mutagen-daemon = {
     v4l-utils
     usbutils
     brotli
+    rpiboot
     hyprcursor
     hyprshutdown
     (stdenvNoCC.mkDerivation {
