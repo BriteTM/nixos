@@ -44,15 +44,6 @@
   '';
   services.udev.packages = [ pkgs.probe-rs-tools ];
 
-systemd.user.services.mutagen-daemon = {
-  description = "Mutagen daemon";
-  wantedBy = [ "default.target" ];
-  path = [ pkgs.openssh ];
-  serviceConfig = {
-    ExecStart = "${pkgs.mutagen}/bin/mutagen daemon run";
-    Restart = "on-failure";
-  };
-};
   # Hyprland & tools
   programs.hyprland.enable = true;
   programs.gamemode.enable = true;
@@ -66,6 +57,7 @@ systemd.user.services.mutagen-daemon = {
   programs.direnv.enable = true;
   programs.direnv.nix-direnv.enable = true;
   services.flatpak.enable = true;
+  hardware.xpadneo.enable = true;
   xdg.portal.enable = true;
 
   environment.systemPackages = with pkgs; [
@@ -121,6 +113,10 @@ systemd.user.services.mutagen-daemon = {
     beeper
     spotify
     zathura
+    (tetrio-desktop.override {
+        withTetrioPlus = true;
+    })
+
 
     # Languages
     lua-language-server
@@ -191,7 +187,7 @@ systemd.user.services.mutagen-daemon = {
     variant = "";
   };
 
-  programs.nix-ld = {
+programs.nix-ld = {
     enable = true;
     libraries = with pkgs; [
       stdenv.cc.cc.lib
@@ -208,6 +204,7 @@ systemd.user.services.mutagen-daemon = {
       wayland
       alsa-lib
       libpulseaudio
+      icu
       pipewire
       nss
       nspr
@@ -218,6 +215,9 @@ systemd.user.services.mutagen-daemon = {
       libXi
       libXrandr
       libxcb
+      libICE
+      libSM
+      libXext
     ];
   };
 

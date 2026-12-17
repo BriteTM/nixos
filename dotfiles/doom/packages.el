@@ -61,3 +61,5 @@
 (package! eldoc-box)
 (package! flymake-clippy
   :recipe (:host github :repo "mak-kirkland/flymake-clippy"))
+(package! typst-ts-mode
+  :recipe (:host codeberg :repo "meow_king/typst-ts-mode"))

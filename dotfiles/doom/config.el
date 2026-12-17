@@ -99,6 +99,8 @@ Only remaps `default' so `header-line' and `mode-line' don't double-shrink."
         eglot-code-action-indications nil)
   (add-to-list 'eglot-ignored-server-capabilities :inlayHintProvider)
   (add-to-list 'eglot-server-programs
+               '(typst-ts-mode . ("tinymist")))
+  (add-to-list 'eglot-server-programs
                '((c-mode c++-mode c-ts-mode c++-ts-mode)
                  . ("clangd"
                     "--background-index"
@@ -110,6 +112,10 @@ Only remaps `default' so `header-line' and `mode-line' don't double-shrink."
                   (:check (:allTargets :json-false)
                    :lru (:capacity 64)
                    :cachePriming (:enable :json-false)))))
+
+(use-package! typst-ts-mode
+  :mode "\\.typ\\'"
+  :hook (typst-ts-mode . eglot-ensure))
 
 ;;; --- Dape (Debugger) ---
 
@@ -178,7 +184,6 @@ Only remaps `default' so `header-line' and `mode-line' don't double-shrink."
 (load! "lisp/dape-probe-rs")
 (load! "lisp/gm")
 
-(setq my/rust-analyzer-remote-host "chasm")
 (load! "lisp/lsp-remote")
 
 (add-hook 'after-init-hook
@@ -188,3 +193,7 @@ Only remaps `default' so `header-line' and `mode-line' don't double-shrink."
              (lambda ()
                (when (fboundp 'gm-watch-mode)
                  (gm-watch-mode 1))))))
+
+(after! treesit
+  (add-to-list 'treesit-language-source-alist
+               '(typst "https://github.com/uben0/tree-sitter-typst")))
