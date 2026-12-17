@@ -13,6 +13,7 @@ hl.bind(mainMod .. " + SHIFT + L", function()
 end)
 
 hl.bind(mainMod .. " + n", hl.dsp.layout("swapwithmaster"))
+hl.bind("CONTROL + SHIFT + ESCAPE", hl.dsp.workspace.toggle_special("task"))
 hl.bind(mainMod .. " + CONTROL + SHIFT + E", hl.dsp.exec_cmd("~/.local/bin/powermenu"))
 hl.bind(mainMod .. " + W", hl.dsp.exec_cmd(home .. "/.local/bin/hypr-switcher.sh"))
 hl.bind(mainMod .. " + SHIFT + W", hl.dsp.exec_cmd(home .. "/.local/bin/hypr-summoner.sh"))

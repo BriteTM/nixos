@@ -15,6 +15,11 @@ hl.window_rule({
 })
 
 hl.window_rule({
+    match = { title = "btop" },
+    workspace = "special:task silent",
+})
+
+hl.window_rule({
     match = { class = "emacs" },
     fullscreen = true,
 })
