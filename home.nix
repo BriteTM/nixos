@@ -16,6 +16,7 @@
     "gtk-3.0".source = ./dotfiles/gtk-3.0;
     "nvim".source = ./dotfiles/nvim;
     "doom".source = ./dotfiles/doom;
+    "emacs-def".source = ./dotfiles/emacs-def;
     "mimeapps.list".source = ./dotfiles/mimeapps.list;
   };
 

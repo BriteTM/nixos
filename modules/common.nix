@@ -58,7 +58,10 @@
   programs.direnv.nix-direnv.enable = true;
   services.flatpak.enable = true;
   hardware.xpadneo.enable = true;
-  xdg.portal.enable = true;
+  xdg.portal = {
+    enable = true;
+    extraPortals = [ pkgs.xdg-desktop-portal-hyprland ];
+  };
 
   environment.systemPackages = with pkgs; [
     # System utils
@@ -141,7 +144,26 @@
     libtool
     gcc
     gdb
+
+    # nix-search
+    (pkgs.writeShellApplication {
+      name = "ns";
+      runtimeInputs = with pkgs; [
+        fzf
+        nix-search-tv
+      ];
+      text = ''
+        nix-search-tv print | fzf \
+          --layout=reverse \
+          --border=rounded \
+          --preview='nix-search-tv preview {}' \
+          --preview-window='right:55%:wrap:border-left' \
+          --color='bg+:#313244,fg+:#cdd6f4,hl:#f38ba8,hl+:#f38ba8,pointer:#f5e0dc,marker:#a6e3a1,prompt:#89b4fa,border:#585b70' \
+          --bind='ctrl-y:execute-silent(echo -n {1} | wl-copy)+abort'
+      '';
+    })
   ];
+
 
   services.syncthing = {
     enable = true;
