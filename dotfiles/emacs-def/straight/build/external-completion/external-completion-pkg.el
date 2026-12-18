@@ -1,0 +1,1 @@
+/home/brite/.config/emacs-def/straight/repos/external-completion/external-completion-pkg.el

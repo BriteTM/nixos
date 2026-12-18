@@ -1,0 +1,1 @@
+/home/brite/.config/emacs-def/straight/repos/bind-key/bind-key-pkg.el

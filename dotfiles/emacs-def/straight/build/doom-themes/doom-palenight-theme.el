@@ -1,0 +1,1 @@
+/home/brite/.config/emacs-def/straight/repos/themes/themes/doom-palenight-theme.el

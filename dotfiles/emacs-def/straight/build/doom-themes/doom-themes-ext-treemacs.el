@@ -1,0 +1,1 @@
+/home/brite/.config/emacs-def/straight/repos/themes/extensions/doom-themes-ext-treemacs.el

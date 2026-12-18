@@ -1,0 +1,1 @@
+/home/brite/.config/emacs-def/straight/repos/seq/seq-25.el

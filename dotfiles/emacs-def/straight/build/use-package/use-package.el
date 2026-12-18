@@ -1,0 +1,1 @@
+/home/brite/.config/emacs-def/straight/repos/use-package/use-package.el

@@ -1,0 +1,1 @@
+/home/brite/.config/emacs-def/straight/repos/corfu/extensions/corfu-mouse.el

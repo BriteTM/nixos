@@ -1,0 +1,1 @@
+/home/brite/.config/emacs-def/straight/repos/jsonrpc/.github/PULL_REQUEST_TEMPLATE.md
