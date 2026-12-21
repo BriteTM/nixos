@@ -116,10 +116,6 @@
     beeper
     spotify
     zathura
-    (tetrio-desktop.override {
-        withTetrioPlus = true;
-    })
-
 
     # Languages
     lua-language-server
