@@ -889,6 +889,71 @@ Turn this off to keep texts (2FA codes, say) off the screen."
   "If non-nil, notify even when the chat is visible in a focused frame."
   :type 'boolean)
 
+(defcustom gm-notify-sound t
+  "Whether gm.el plays its own sound for new-message notifications."
+  :type 'boolean)
+
+(defcustom gm-notify-sounds '(("Jordy" . "crystal"))
+  "Alist of (REGEXP . SOUND) matched, ignoring case, against the chat name.
+SOUND is a file path, or a file name without directory or extension that is
+looked up in `gm-notify-sound-dirs'."
+  :type '(alist :key-type regexp :value-type string))
+
+(defcustom gm-notify-default-sound "Verizon Alert"
+  "Sound for chats that match nothing in `gm-notify-sounds'."
+  :type '(choice (const nil) string))
+
+(defcustom gm-notify-sound-dirs
+  '("~/.local/share/sounds" "~/Sounds" "~/Music" "/usr/share/sounds")
+  "Directories searched (recursively) for sounds given by name."
+  :type '(repeat directory))
+
+(defvar gm--sound-cache (make-hash-table :test 'equal)
+  "Sound spec -> resolved file (or nil).  Restart or clear to re-search.")
+
+(defun gm--sound-key (s)
+  (downcase (replace-regexp-in-string "[ _-]+" "" s)))
+
+(defun gm--resolve-sound (spec)
+  "Return the audio file for SPEC (path or bare name), or nil."
+  (when spec
+    (let ((hit (gethash spec gm--sound-cache 'none)))
+      (if (not (eq hit 'none))
+          hit
+        (puthash
+         spec
+         (let ((f (expand-file-name spec)))
+           (if (file-regular-p f)
+               f
+             (let ((want (gm--sound-key (file-name-base spec))))
+               (catch 'found
+                 (dolist (dir gm-notify-sound-dirs)
+                   (let ((d (expand-file-name dir)))
+                     (when (file-directory-p d)
+                       (dolist (file (directory-files-recursively
+                                      d "\\.\\(wav\\|ogg\\|oga\\|mp3\\|flac\\|opus\\|m4a\\)\\'"))
+                         (when (string= want (gm--sound-key (file-name-base file)))
+                           (throw 'found file))))))))))
+         gm--sound-cache)))))
+
+(defun gm--sound-for (name)
+  "Sound spec for the chat called NAME."
+  (or (let ((case-fold-search t))
+        (cdr (seq-find (lambda (e) (string-match-p (car e) name))
+                       gm-notify-sounds)))
+      gm-notify-default-sound))
+
+(defun gm--play-sound (file)
+  "Play FILE with whichever player is installed, without blocking Emacs."
+  (let ((player (seq-find #'executable-find '("pw-play" "paplay" "mpv" "ffplay"))))
+    (when (and file player)
+      (let ((proc (apply #'start-process "gm-sound" nil player
+                         (pcase player
+                           ("mpv" (list "--no-video" "--really-quiet" file))
+                           ("ffplay" (list "-nodisp" "-autoexit" "-loglevel" "quiet" file))
+                           (_ (list file))))))
+        (set-process-query-on-exit-flag proc nil)))))
+
 (defvar gm--watch-proc nil)
 (defvar gm--watch-debounce nil)
 (defvar gm--watch-retry nil)
@@ -936,17 +1001,21 @@ Turn this off to keep texts (2FA codes, say) off the screen."
 
 (defun gm--notify-send (id name body)
   "Post a desktop notification for conversation ID with BODY."
-  (puthash id
-           (notifications-notify
-            :title name
-            :body (xml-escape-string body)
-            :app-name "gmcli"
-            :category "im.received"
-            :urgency 'normal
-            :replaces-id (gethash id gm--notif-ids)
-            :actions '("default" "Open")
-            :on-action (lambda (_nid _key) (gm--notify-open id name)))
-           gm--notif-ids))
+  (let ((sound (and gm-notify-sound
+                    (gm--resolve-sound (gm--sound-for name)))))
+    (when sound (gm--play-sound sound))
+    (puthash id
+             (notifications-notify
+              :suppress-sound (and sound t)
+              :title name
+              :body (xml-escape-string body)
+              :app-name "gmcli"
+              :category "im.received"
+              :urgency 'normal
+              :replaces-id (gethash id gm--notif-ids)
+              :actions '("default" "Open")
+              :on-action (lambda (_nid _key) (gm--notify-open id name)))
+             gm--notif-ids)))
 
 (defun gm--notify (id name)
   "Notify about new messages in conversation ID called NAME."

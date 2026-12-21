@@ -20,6 +20,9 @@
     "mimeapps.list".source = ./dotfiles/mimeapps.list;
   };
 
+  home.file."Sounds/crystal.ogg".source = ./sounds/crystal.ogg;
+  home.file."Sounds/verizon-alert.ogg".source = ./sounds/verizon-alert.ogg;
+
   programs.bash.enable = true;
   home.sessionPath = [
     "$HOME/.config/emacs/bin/"

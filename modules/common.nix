@@ -105,6 +105,7 @@
 
     # Apps
     inputs.luciole.packages.${pkgs.stdenv.hostPlatform.system}.default
+    obs-studio
     luakit
     mgba
     discord
